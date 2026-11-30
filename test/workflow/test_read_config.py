@@ -595,6 +595,37 @@ class TestGitHubAutomationSection:
         assert result.returncode == 0
         assert "auto-merge-build-versions=true" in result.stdout
 
+    def test_default_dependabot_automerge_types(self, temp_dir):
+        """Should default to the policy the caller input always had: minor and patch."""
+        result = run_script(SCRIPT_PATH, "--config", str(temp_dir / "nonexistent.yml"))
+        assert result.returncode == 0
+        assert "dependabot-automerge-types=minor,patch" in result.stdout
+
+    def test_reads_dependabot_automerge_types(self, temp_dir):
+        """Should read a repository's own update-type policy."""
+        config = temp_dir / "project.yml"
+        config.write_text("github-automation:\n  dependabot-automerge-types: major,minor,patch")
+        result = run_script(SCRIPT_PATH, "--config", str(config))
+        assert result.returncode == 0
+        assert "dependabot-automerge-types=major,minor,patch" in result.stdout
+
+    def test_dependabot_automerge_types_collapse_duplicates_and_spaces(self, temp_dir):
+        """Should normalise spacing and order-preserving duplicates instead of rejecting them."""
+        config = temp_dir / "project.yml"
+        config.write_text("github-automation:\n  dependabot-automerge-types: ' patch , minor , patch '")
+        result = run_script(SCRIPT_PATH, "--config", str(config))
+        assert result.returncode == 0
+        assert "dependabot-automerge-types=patch,minor" in result.stdout
+
+    @pytest.mark.parametrize("value", ["''", "major,feature", "everything"])
+    def test_unknown_dependabot_automerge_type_is_an_error(self, temp_dir, value):
+        """Should fail on an unknown or empty policy instead of silently changing it."""
+        config = temp_dir / "project.yml"
+        config.write_text(f"github-automation:\n  dependabot-automerge-types: {value}")
+        result = run_script(SCRIPT_PATH, "--config", str(config))
+        assert result.returncode == 2
+        assert "dependabot-automerge-types" in result.stderr
+
 
 class TestPathFilteringSection:
     """Test path filtering configuration fields."""
@@ -1029,12 +1060,22 @@ class TestCallerInputResolution:
             ("python-version", "pyprojectx-python-version", "3.13", "3.13"),
             ("cache-dependency-glob", "pyprojectx-cache-dependency-glob", "poetry.lock", "poetry.lock"),
             ("deploy-site", "deploy-site", False, "false"),
+            ("allowed-update-types", "dependabot-automerge-types", "major,minor,patch", "major,minor,patch"),
         ],
     )
     def test_renamed_inputs_map_to_their_output(self, temp_dir, input_name, output_name, value, expected):
         """Should map workflow input names that differ from the output key."""
         result = _run_with_inputs(temp_dir, "name: x\n", {input_name: value})
         assert _parse_output(result.stdout)[output_name] == expected
+
+    def test_project_yml_update_policy_wins_over_the_caller_input(self, temp_dir):
+        """Should let the repository's own policy override an allowed-update-types input."""
+        result = _run_with_inputs(
+            temp_dir,
+            "github-automation:\n  dependabot-automerge-types: patch\n",
+            {"allowed-update-types": "minor,patch"},
+        )
+        assert _parse_output(result.stdout)["dependabot-automerge-types"] == "patch"
 
     def test_unmapped_inputs_are_ignored(self, temp_dir):
         """Should not emit outputs for inputs that have no registry field."""

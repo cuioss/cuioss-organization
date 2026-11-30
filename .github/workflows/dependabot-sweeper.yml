@@ -13,9 +13,20 @@ name: Dependabot Sweeper
 
 on:
   schedule:
-    # Every 15 minutes -- the upper bound on how long an eligible, green
-    # Dependabot PR waits before it is enqueued.
+    # BEST EFFORT ONLY -- this is not the upper bound on how long an eligible, green
+    # PR waits. GitHub coalesces scheduled runs under load: on this cron the observed
+    # spacing was ~8 h median (3.8 h min, 11.9 h max, see #348), so a run at least
+    # every 15 minutes cannot be promised. The repository_dispatch below is the
+    # on-demand path; this cron is the fallback that eventually catches anything a
+    # relay did not.
     - cron: '*/15 * * * *'
+  repository_dispatch:
+    # On-demand sweep, sent by a consumer repo after its build workflow completes --
+    # a `workflow_run`-triggered caller, which holds secrets a Dependabot-triggered
+    # workflow cannot read, mints the owner's release App token and posts this event.
+    # Nothing is read from the payload: the sweep is idempotent and covers every
+    # repository of every owner.
+    types: [dependabot-pr-ready]
   workflow_dispatch:
     inputs:
       dry-run:
@@ -34,9 +45,10 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    # Below the 15-minute cron period: a stuck run is killed before the next
-    # one is due, so runs can never stack up behind it under
-    # cancel-in-progress: false.
+    # Below the scheduled period, so a stuck run is killed before the next
+    # scheduled one is due and runs cannot stack up behind it under
+    # cancel-in-progress: false. A relayed dispatch that arrives meanwhile
+    # waits in the concurrency queue and finds nothing left to merge.
     timeout-minutes: 10
     # One leg per owner: a release App is installed on one account only, so one token cannot
     # reach both. fail-fast is off so that a broken owner never stops the others from being swept.

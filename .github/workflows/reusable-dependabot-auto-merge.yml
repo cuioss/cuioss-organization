@@ -30,7 +30,9 @@ on:
         required: false
         default: ''
       allowed-update-types:
-        description: 'Comma-separated semver update types to auto-merge (major,minor,patch)'
+        description: >-
+          Comma-separated semver update types to auto-merge (major,minor,patch).
+          Overridden by project.yml github-automation.dependabot-automerge-types.
         type: string
         required: false
         default: 'minor,patch'
@@ -58,15 +60,33 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # The policy is read from the DEFAULT BRANCH, never from the pull request under
+      # review: a PR that could set its own update-type policy would decide whether it
+      # is auto-mergeable. This also lets a repository state the policy once in
+      # project.yml instead of in every caller (the project.yml value wins over the
+      # allowed-update-types input, see read-project-config).
+      - name: Checkout project.yml from the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/project.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Read project.yml configuration
+        id: config
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@5b9a36e106f7719e6b30b1e9e0569355fa8c2394 # v0.46.0
+        with:
+          caller-inputs: ${{ toJSON(inputs) }}
+
       # update-type is the HIGHEST semver step across the PR, so a grouped update
       # containing one major is excluded by the same condition that excludes a
       # single major.
-      - name: Mark minor and patch updates eligible for auto-merge
+      - name: Mark eligible updates for auto-merge
         if: >-
           (
-            (contains(inputs.allowed-update-types, 'patch') && steps.metadata.outputs.update-type == 'version-update:semver-patch') ||
-            (contains(inputs.allowed-update-types, 'minor') && steps.metadata.outputs.update-type == 'version-update:semver-minor') ||
-            (contains(inputs.allowed-update-types, 'major') && steps.metadata.outputs.update-type == 'version-update:semver-major')
+            (contains(steps.config.outputs.dependabot-automerge-types, 'patch') && steps.metadata.outputs.update-type == 'version-update:semver-patch') ||
+            (contains(steps.config.outputs.dependabot-automerge-types, 'minor') && steps.metadata.outputs.update-type == 'version-update:semver-minor') ||
+            (contains(steps.config.outputs.dependabot-automerge-types, 'major') && steps.metadata.outputs.update-type == 'version-update:semver-major')
           ) && (
             inputs.allowed-dependency-pattern == '' ||
             contains(steps.metadata.outputs.dependency-names, inputs.allowed-dependency-pattern)
