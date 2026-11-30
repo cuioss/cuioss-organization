@@ -1756,7 +1756,9 @@ By default, this marks **all** Dependabot PRs for **minor and patch** updates as
 Auto-merge runs in two parts, in two different identities:
 
 . **This workflow labels.** It runs in the consumer repo on the Dependabot PR, evaluates the update-type policy, and applies the `automerge` label. It never merges.
-. **The org sweeper merges.** `dependabot-sweeper.yml` in `cuioss-organization` runs every 15 minutes, once per owner (`cuioss` and `plan-marshall`; each owner has its own release App, `RELEASE_APP_ID[_<OWNER>]`, and an owner whose secrets are absent is reported and skipped), mints that App's token, and merges every labelled PR that GitHub reports as ready. On a merge-queue repo that enqueues; elsewhere it merges directly.
+. **The org sweeper merges.** `dependabot-sweeper.yml` in `cuioss-organization` sweeps once per owner (`cuioss` and `plan-marshall`; each owner has its own release App, `RELEASE_APP_ID[_<OWNER>]`, and an owner whose secrets are absent is reported and skipped), mints that App's token, and merges every labelled PR that GitHub reports as ready. On a merge-queue repo that enqueues; elsewhere it merges directly.
+
+The sweeper runs on a `*/15` cron *and* on demand. The cron is best effort only: GitHub coalesces scheduled runs under load, and the observed spacing on this cron was a median of ~8 hours (3.8 h minimum, 11.9 h maximum) — a scheduled run every 15 minutes is not something GitHub promises. The on-demand path is a `repository_dispatch` with the event type `dependabot-pr-ready` (see <<immediate_sweeps>>), which a consumer sends after its build workflow completes; that is what keeps the wait short. The cron remains the fallback that eventually catches anything a relay did not.
 
 The split is not stylistic. A Dependabot-triggered workflow only ever holds `GITHUB_TOKEN`, and GitHub starts no workflow runs for events created by `GITHUB_TOKEN`. Under a required merge queue that makes the token structurally unable to land a PR: either the queue entry never receives its `merge_group` check runs and is dropped when `check_response_timeout_minutes` expires, or the auto-merge request is recorded and never converts into a queue entry. Both leave a green, mergeable PR open indefinitely. An App token is not `GITHUB_TOKEN` and is not subject to that rule.
 
@@ -1776,12 +1778,76 @@ A Dependabot-triggered workflow also cannot read Actions secrets, so it cannot m
 |`allowed-update-types`
 |string
 |`minor,patch`
-|Comma-separated semver update types to auto-merge (`major`, `minor`, `patch`)
+|Comma-separated semver update types to auto-merge (`major`, `minor`, `patch`). The repo's `github-automation.dependabot-automerge-types` in `project.yml` overrides this input, so the policy is stated once instead of in every caller.
 |===
 
 The label name is deliberately *not* an input. The sweeper searches for the
 literal `automerge`, so a per-repo override would produce labelled PRs it never
 finds — labelled, unmerged, and reported as nothing to do.
+
+The update-type policy *is* also a `project.yml` key:
+
+[source,yaml]
+----
+github-automation:
+  dependabot-automerge-types: minor,patch   # add major to let major bumps merge unattended
+----
+
+An unknown or empty list is an error, not a fallback: `minor,patch` would silently
+drop the type the author meant to add, and an empty list would label nothing while
+the repository still expects its updates to merge. An empty entry (`minor,,patch`, a
+leading or trailing comma) is rejected as well: the schema rejects it, and a runtime
+that accepted it would disagree with the documented validator about the same file.
+
+The *`project.yml` value* is read from the repository's default branch, never from the
+pull request under review — a PR that could set its own policy would decide whether it
+is auto-mergeable. When the key is absent the caller's `allowed-update-types` input
+applies instead, and that value comes from the caller workflow file: a same-repo PR
+runs its own copy of it. The job is safe against that because it only runs for
+`github.actor == 'dependabot[bot]'`, an identity Dependabot controls and which never
+edits workflow files.
+
+[[immediate_sweeps]]
+=== Immediate Sweeps
+
+The cron is a fallback, not a promise (see <<_how_the_merge_happens>>). A repo that
+wants a labelled PR merged as soon as its checks are green can ask for a sweep
+directly: `dependabot-sweeper.yml` also listens for a `repository_dispatch` of type
+`dependabot-pr-ready` and refuses nothing — the sweep is idempotent and covers every
+repository of every owner.
+
+The dispatch must be sent by someone who can write to `cuioss-organization`, and a
+Dependabot-triggered workflow cannot: it only ever holds `GITHUB_TOKEN`, scoped to its
+own repository, and it cannot read the release App secrets. The working shape is a
+`workflow_run`-triggered caller in the consumer repo — a `workflow_run` workflow
+executes the default branch's copy and *does* get the repo's secrets:
+
+[source,yaml]
+----
+on:
+  workflow_run:
+    # The workflows that produce a required check for a Dependabot PR
+    workflows: ["Maven Build"]
+    types: [completed]
+
+jobs:
+  request-sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: cuioss
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api repos/cuioss/cuioss-organization/dispatches -f event_type=dependabot-pr-ready
+----
+
+This requires the owner's release App to be installed on `cuioss-organization`, which
+is true for `cuioss` consumers. A `plan-marshall` consumer's App is installed on its
+own organisation only; for those the scheduled sweep remains the only path.
 
 === Turning It Off Per Repository
 

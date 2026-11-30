@@ -270,6 +270,10 @@ Malformed JSON, or any resolved value spanning more than one line, fails the ste
 | `'true'`
 | Auto-merge consumer repo workflow update PRs when CI passes
 
+| `dependabot-automerge-types`
+| `'minor,patch'`
+| Comma-separated Dependabot semver update types the labeller marks eligible (`major`, `minor`, `patch`); project.yml wins over the caller's `allowed-update-types` input
+
 | `auto-merge-build-timeout`
 | `'300'`
 | Timeout in seconds for waiting on CI checks (deprecated; ignored by modern workflow runs)

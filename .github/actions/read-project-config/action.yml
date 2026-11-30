@@ -144,6 +144,11 @@ outputs:
   auto-merge-build-versions:
     description: 'Auto-merge consumer repo workflow update PRs when CI passes'
     value: ${{ steps.config.outputs.auto-merge-build-versions }}
+  dependabot-automerge-types:
+    description: >-
+      Comma-separated Dependabot semver update types the labeller marks
+      (major,minor,patch); project.yml wins over the caller input
+    value: ${{ steps.config.outputs.dependabot-automerge-types }}
   # Consumers
   consumers:
     description: 'Space-separated list of consumer entries, as written in project.yml'
