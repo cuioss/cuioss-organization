@@ -18,6 +18,18 @@ on:
             verify -Pintegration-tests -pl e-2-e-playwright -am
         required: true
         type: string
+      skip-upstream-checks:
+        description: |
+          Append the upstream-skip properties to every Maven line: -Dskip.surefire=true,
+          -Dskip.npm.test=true, -Dskip.lint=true and -Dskip.typecheck=true. For a caller
+          whose integration-test module builds upstream modules with -am: the build lane
+          already ran their unit tests, frontend tests, lint and type check, so this lane
+          re-runs only the failsafe *IT tests. The properties are the cuioss plugin
+          convention; a project that names them differently keeps today's behaviour by
+          leaving this false and adding its own -D flags to maven-args-input.
+        required: false
+        type: boolean
+        default: false
       install-playwright:
         description: 'Install Playwright browsers before running tests'
         required: false
@@ -433,10 +445,19 @@ jobs:
       - name: Validate and run Maven commands
         env:
           MAVEN_ARGS_INPUT: ${{ inputs.maven-args-input }}
+          SKIP_UPSTREAM_CHECKS: ${{ inputs.skip-upstream-checks }}
           MAVEN_GITHUB_TOKEN: ${{ needs.config.outputs.github-token-env == 'true' && github.token || '' }}
         run: |
           if [ -n "$MAVEN_GITHUB_TOKEN" ]; then export GITHUB_TOKEN="$MAVEN_GITHUB_TOKEN"; fi
           unset MAVEN_GITHUB_TOKEN
+          # inputs.skip-upstream-checks: the build lane already ran the upstream modules'
+          # unit tests, frontend tests, lint and type check. The properties are the cuioss
+          # plugin convention and are inert for a project that does not define them; a
+          # caller with a different convention leaves this off and passes its own flags.
+          SKIP_ARGS=""
+          if [ "$SKIP_UPSTREAM_CHECKS" = "true" ]; then
+            SKIP_ARGS="-Dskip.surefire=true -Dskip.npm.test=true -Dskip.lint=true -Dskip.typecheck=true"
+          fi
           while IFS= read -r line; do
             line=$(echo "$line" | xargs)  # trim whitespace
             [ -z "$line" ] && continue
@@ -445,8 +466,8 @@ jobs:
               echo "::error::Invalid maven-args-input line (unsafe characters): $line"
               exit 1
             fi
-            echo ">>> ./mvnw -B --no-transfer-progress $line"
-            ./mvnw -B --no-transfer-progress $line
+            echo ">>> ./mvnw -B --no-transfer-progress $line $SKIP_ARGS"
+            ./mvnw -B --no-transfer-progress $line $SKIP_ARGS
           done <<< "$MAVEN_ARGS_INPUT"
 
       - name: Assemble test reports

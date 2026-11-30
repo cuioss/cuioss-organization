@@ -84,6 +84,10 @@ Malformed JSON, or any resolved value spanning more than one line, fails the ste
 | `'["21","25"]'`
 | JSON array of Java versions for matrix build
 
+| `java-versions-pull-request`
+| `''` (the `java-versions` list)
+| JSON array of Java versions a `pull_request` run builds. Empty means the same list as every other event; `main` (push) and the merge queue always build `java-versions`
+
 | `java-version`
 | `'21'`
 | Primary Java version

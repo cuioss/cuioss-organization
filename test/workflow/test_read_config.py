@@ -627,6 +627,31 @@ class TestGitHubAutomationSection:
         assert "dependabot-automerge-types" in result.stderr
 
 
+class TestJavaVersionsPerEvent:
+    """The pull_request matrix, and its fallback to the full list."""
+
+    def test_pull_request_versions_default_to_the_full_list(self, temp_dir):
+        """Should build the same matrix on every event when the key is absent."""
+        result = run_script(SCRIPT_PATH, "--config", str(temp_dir / "nonexistent.yml"))
+        outputs = _parse_output(result.stdout)
+        assert outputs["java-versions"] == '["21","25"]'
+        assert outputs["java-versions-pull-request"] == outputs["java-versions"]
+
+    def test_pull_request_versions_can_be_shorter(self, temp_dir):
+        """Should keep the full list for other events and the shorter one for pull requests."""
+        config = temp_dir / "project.yml"
+        config.write_text('maven-build:\n  java-versions: \'["21","25"]\'\n  java-versions-pull-request: \'["21"]\'\n')
+        result = run_script(SCRIPT_PATH, "--config", str(config))
+        outputs = _parse_output(result.stdout)
+        assert outputs["java-versions"] == '["21","25"]'
+        assert outputs["java-versions-pull-request"] == '["21"]'
+
+    def test_pull_request_versions_follow_a_caller_java_versions_input(self, temp_dir):
+        """Should inherit a java-versions caller input, so the two lists cannot drift apart."""
+        result = _run_with_inputs(temp_dir, "name: x\n", {"java-versions": '["17"]'})
+        assert _parse_output(result.stdout)["java-versions-pull-request"] == '["17"]'
+
+
 class TestPathFilteringSection:
     """Test path filtering configuration fields."""
 

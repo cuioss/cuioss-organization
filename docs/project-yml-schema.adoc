@@ -93,11 +93,12 @@ jobs:
 |Field |Type |Default |Description 
 
 |`maven-build.java-versions` |string |`'["21","25"]'` |JSON array of Java versions for matrix build 
+|`maven-build.java-versions-pull-request` |string |the `java-versions` list |JSON array of Java versions a `pull_request` run builds. Unset means the same list as every other event; `main` (push) and the merge queue always build `java-versions`
 |`maven-build.java-version` |string |`'21'` |Primary Java version for Sonar, deploy, and release 
 |`maven-build.enable-snapshot-deploy` |boolean |`true` |Deploy snapshots to Maven Central 
 |`maven-build.maven-profiles-snapshot` |string |`'release-snapshot,javadoc'` |Maven profiles for snapshot deployment 
 |`maven-build.maven-profiles-release` |string |`'release,javadoc'` |Maven profiles for release 
-|`maven-build.npm-cache` |boolean |`false` |Enable npm package caching (for frontend projects)
+|`maven-build.npm-cache` |boolean |`false` |Cache `~/.npm` and `**/node_modules` for frontend builds; see link:Workflows.adoc#npm_caching[Workflows]
 |`maven-build.skip-on-docs-only` |boolean |`true` |Skip build when only documentation/config files changed
 |`maven-build.paths-ignore-extra` |array |`[]` |Additional glob patterns to treat as non-code (beyond built-in defaults)
 |`maven-build.paths-code-extra` |array |`[]` |Glob patterns that count as code even when they match the docs-only ignore list (built-in defaults or `paths-ignore-extra`): a change touching any of them builds. Read by the build and integration-test workflows, not by pyprojectx verify (which has its own `extra-buildable` input). Empty: the gate is unchanged
@@ -403,6 +404,7 @@ ci:
 maven-build:
   java-versions: '["21","25"]'
   java-version: '21'
+  # java-versions-pull-request: '["21"]'  # shorter PR matrix; main and the merge queue keep java-versions
   enable-snapshot-deploy: true
   maven-profiles-snapshot: 'release-snapshot,javadoc'
   maven-profiles-release: 'release,javadoc'

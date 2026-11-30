@@ -271,6 +271,7 @@ jobs:
       contents: read
     outputs:
       java-versions: ${{ steps.config.outputs.java-versions }}
+      java-versions-matrix: ${{ steps.matrix.outputs.java-versions-matrix }}
       java-version: ${{ steps.config.outputs.java-version }}
       enable-snapshot-deploy: ${{ steps.config.outputs.enable-snapshot-deploy }}
       maven-profiles-snapshot: ${{ steps.config.outputs.maven-profiles-snapshot }}
@@ -297,6 +298,28 @@ jobs:
         uses: cuioss/cuioss-organization/.github/actions/read-project-config@5b9a36e106f7719e6b30b1e9e0569355fa8c2394 # v0.46.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
+
+      # The matrix THIS event builds. A pull_request run may use project.yml
+      # maven-build.java-versions-pull-request (one version instead of the whole list, which
+      # the main build already covers minutes later), while main and the merge queue keep the
+      # full list. Computed in one place so the matrix and the "is the primary version in the
+      # matrix?" decision behind sonar-build can never disagree. Unset means the two lists are
+      # equal, so this step changes nothing for a repository that does not set the key.
+      - name: Select the Java matrix for this event
+        id: matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PULL_REQUEST_VERSIONS: ${{ steps.config.outputs.java-versions-pull-request }}
+          ALL_VERSIONS: ${{ steps.config.outputs.java-versions }}
+        run: |
+          versions="$ALL_VERSIONS"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            versions="$PULL_REQUEST_VERSIONS"
+          fi
+          if [[ "$versions" != "$ALL_VERSIONS" ]]; then
+            echo "Java matrix for this $EVENT_NAME run: $versions (other events build $ALL_VERSIONS)"
+          fi
+          echo "java-versions-matrix=$versions" >> "$GITHUB_OUTPUT"
 
   # Check if only documentation/config files changed (skip build if so).
   # Runs on merge_group too: paths-filter v4 resolves the diff base from the event
@@ -392,7 +415,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        version: ${{ fromJson(needs.config.outputs.java-versions) }}
+        version: ${{ fromJson(needs.config.outputs.java-versions-matrix) }}
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -763,7 +786,7 @@ jobs:
   # regardless of Sonar, and deploy-snapshot asserts build health directly.
   sonar-build:
     needs: [config, check-changes]
-    if: ${{ always() && needs.check-changes.outputs.should-build != 'false' && needs.config.result == 'success' && github.event_name != 'merge_group' && needs.config.outputs.sonar-enabled == 'true' && !(needs.config.outputs.sonar-skip-on-dependabot == 'true' && github.actor == 'dependabot[bot]') && (needs.config.outputs.sonar-run-in-build != 'true' || !contains(fromJson(needs.config.outputs.java-versions), needs.config.outputs.java-version)) }}
+    if: ${{ always() && needs.check-changes.outputs.should-build != 'false' && needs.config.result == 'success' && github.event_name != 'merge_group' && needs.config.outputs.sonar-enabled == 'true' && !(needs.config.outputs.sonar-skip-on-dependabot == 'true' && github.actor == 'dependabot[bot]') && (needs.config.outputs.sonar-run-in-build != 'true' || !contains(fromJson(needs.config.outputs.java-versions-matrix), needs.config.outputs.java-version)) }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJson(needs.config.outputs.build-timeout) }}
     permissions:

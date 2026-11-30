@@ -25,6 +25,9 @@ outputs:
   java-versions:
     description: 'JSON array of Java versions for matrix build'
     value: ${{ steps.config.outputs.java-versions }}
+  java-versions-pull-request:
+    description: 'JSON array of Java versions for a pull_request run (defaults to java-versions)'
+    value: ${{ steps.config.outputs.java-versions-pull-request }}
   java-version:
     description: 'Primary Java version for Sonar analysis and snapshot deploy'
     value: ${{ steps.config.outputs.java-version }}
