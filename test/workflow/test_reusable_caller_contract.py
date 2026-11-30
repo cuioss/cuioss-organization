@@ -7,14 +7,27 @@ after a release, with nothing in this repo having failed.
 
 That shipped in v0.21.0: reusable-maven-build.yml's conclusion job gained
 `actions: read` for the #243 guard, and all 19 Maven consumers went
-startup_failure on their propagation PRs.
+startup_failure on their propagation PRs. The same is true of a `workflow_call`
+secret declared `required` that the caller does not pass, and of a required input
+the caller omits: GitHub refuses the run before scheduling anything.
 
-This is a static check -- it needs no Actions runtime, only the two files that
-already exist -- so it costs nothing and closes that class.
+This is a STATIC check, and deliberately so. The failure is decided from the two
+files alone — GitHub intersects what the callee asks for with what the caller
+grants — so reading both of them catches every instance of the class, in this
+repo's own PR, which is the outcome #251 asks for. A runtime probe would have to
+build something real in every reusable workflow, and would report the same two
+declarations one release later.
+
+The check reads the callee's permissions at BOTH levels. A called workflow
+declares them per job *and* at the top of the file, and GitHub applies the
+caller's grant to both; reading only the job blocks is how a top-level escalation
+would slip through.
 """
 
+import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import yaml
@@ -24,14 +37,31 @@ from conftest import PROJECT_ROOT
 
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
 EXAMPLES = PROJECT_ROOT / "docs" / "workflow-examples"
+README = PROJECT_ROOT / "README.adoc"
 
 
 def _load(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+def _call_part(doc):
+    """The `workflow_call` block of a reusable workflow, whatever PyYAML made of `on`."""
+    on = doc.get("on", doc.get(True)) or {}
+    return on.get("workflow_call") or {} if isinstance(on, dict) else {}
+
+
+class Caller(NamedTuple):
+    """One documented caller job: the example file and what it grants the callee."""
+
+    example: Path
+    reusable: Path
+    permissions: dict
+    secrets: dict
+    inputs: dict
+
+
 def _caller_pairs():
-    """Yield (example, reusable, granted) for every documented caller job.
+    """Build a Caller for every documented caller job.
 
     A caller may set `permissions:` on the calling JOB, which overrides the
     workflow-level block entirely -- that is the form the dependabot/scorecards
@@ -50,57 +80,161 @@ def _caller_pairs():
             target = WORKFLOWS / name
             if target.exists():
                 granted = job.get("permissions")
-                pairs.append((example, target, granted if isinstance(granted, dict) else top))
+                pairs.append(
+                    Caller(
+                        example=example,
+                        reusable=target,
+                        permissions=granted if isinstance(granted, dict) else top,
+                        secrets=job.get("secrets") or {},
+                        inputs=job.get("with") or {},
+                    )
+                )
     return pairs
 
 
+def _remember(requested, permissions):
+    """Union one permissions block into `requested`, keeping the stronger level."""
+    for scope, level in permissions.items():
+        if requested.get(scope) != "write":
+            requested[scope] = level
+
+
 def _requested(reusable_doc):
-    """Union of permissions every job in the reusable workflow asks for."""
+    """Union of permissions every level of the reusable workflow asks for.
+
+    Both the workflow-level `permissions:` block and each job's block are subject
+    to the caller's grant, so a caller must cover the union.
+    """
     requested = {}
+    top = reusable_doc.get("permissions")
+    if isinstance(top, dict):
+        _remember(requested, top)
     for job in (reusable_doc.get("jobs") or {}).values():
         perms = job.get("permissions") if isinstance(job, dict) else None
         if isinstance(perms, dict):
-            for scope, level in perms.items():
-                if requested.get(scope) != "write":
-                    requested[scope] = level
+            _remember(requested, perms)
     return requested
 
 
+def _required_secrets(reusable_doc):
+    """Names of the `workflow_call` secrets the callee marks `required: true`."""
+    secrets = _call_part(reusable_doc).get("secrets") or {}
+    return sorted(name for name, spec in secrets.items() if isinstance(spec, dict) and spec.get("required"))
+
+
+def _required_inputs(reusable_doc):
+    """Names of the `workflow_call` inputs the callee marks `required: true`."""
+    inputs = _call_part(reusable_doc).get("inputs") or {}
+    return sorted(name for name, spec in inputs.items() if isinstance(spec, dict) and spec.get("required"))
+
+
 PAIRS = _caller_pairs()
-IDS = [f"{p[1].name}<-{p[0].name}" for p in PAIRS]
+IDS = [f"{c.reusable.name}<-{c.example.name}" for c in PAIRS]
 
 
 def test_every_reusable_workflow_has_a_caller_example():
     """A reusable workflow with no documented caller cannot be contract-checked."""
-    covered = {p[1].name for p in PAIRS}
+    covered = {c.reusable.name for c in PAIRS}
     all_reusable = {p.name for p in WORKFLOWS.glob("reusable-*.yml")}
     assert all_reusable - covered == set(), f"no caller example for: {sorted(all_reusable - covered)}"
 
 
-@pytest.mark.parametrize("example,reusable,granted", PAIRS, ids=IDS)
-def test_caller_example_grants_every_permission_the_workflow_requests(example, reusable, granted):
-    requested = _requested(_load(reusable))
-    missing = sorted(s for s in requested if s not in granted)
+@pytest.mark.parametrize("caller", PAIRS, ids=IDS)
+def test_caller_example_grants_every_permission_the_workflow_requests(caller):
+    requested = _requested(_load(caller.reusable))
+    missing = sorted(s for s in requested if s not in caller.permissions)
     assert not missing, (
-        f"{reusable.name} requests {missing} but {example.name} does not grant it. "
+        f"{caller.reusable.name} requests {missing} but {caller.example.name} does not grant it. "
         "GitHub rejects such a run with a startup failure before any job executes; "
         "add it to the caller example (and tell consumers), or drop the request."
     )
 
 
-@pytest.mark.parametrize("example,reusable,granted", PAIRS, ids=IDS)
-def test_caller_example_grants_a_sufficient_level(example, reusable, granted):
+@pytest.mark.parametrize("caller", PAIRS, ids=IDS)
+def test_caller_example_grants_a_sufficient_level(caller):
     """read is not enough where a job asks for write."""
-    for scope, level in _requested(_load(reusable)).items():
-        if level == "write" and granted.get(scope) == "read":
-            pytest.fail(f"{reusable.name} needs {scope}: write but {example.name} grants read")
+    for scope, level in _requested(_load(caller.reusable)).items():
+        if level == "write" and caller.permissions.get(scope) == "read":
+            pytest.fail(f"{caller.reusable.name} needs {scope}: write but {caller.example.name} grants read")
 
 
-def test_the_check_can_actually_fail():
+@pytest.mark.parametrize("caller", PAIRS, ids=IDS)
+def test_caller_example_passes_every_required_secret(caller):
+    missing = [name for name in _required_secrets(_load(caller.reusable)) if name not in caller.secrets]
+    assert not missing, (
+        f"{caller.reusable.name} declares {missing} as required secrets but {caller.example.name} "
+        "does not pass them; GitHub fails the run before any job executes"
+    )
+
+
+@pytest.mark.parametrize("caller", PAIRS, ids=IDS)
+def test_caller_example_passes_every_required_input(caller):
+    missing = [name for name in _required_inputs(_load(caller.reusable)) if name not in caller.inputs]
+    assert not missing, (
+        f"{caller.reusable.name} declares {missing} as required inputs but {caller.example.name} "
+        "does not pass them; GitHub fails the run before any job executes"
+    )
+
+
+def test_the_permission_check_can_actually_fail():
     """Negative control: a guard that cannot fail is worthless."""
     granted = {"contents": "read"}
     requested = {"contents": "read", "actions": "read"}
     assert sorted(s for s in requested if s not in granted) == ["actions"]
+
+
+def test_a_top_level_request_is_seen():
+    """Negative control for the v0.21.0 blind spot: job blocks alone miss the workflow block."""
+    doc = {
+        "permissions": {"contents": "read", "actions": "write"},
+        "jobs": {"a": {"permissions": {"contents": "read"}}},
+    }
+    assert _requested(doc) == {"contents": "read", "actions": "write"}
+
+
+def test_the_stronger_level_wins():
+    """A job asking write must not be reported as read because the top level says read."""
+    doc = {"permissions": {"contents": "read"}, "jobs": {"a": {"permissions": {"contents": "write"}}}}
+    assert _requested(doc)["contents"] == "write"
+
+
+def test_the_required_declarations_are_read():
+    """Negative control for the secret/input helpers."""
+    doc = {"on": {"workflow_call": {"inputs": {"x": {"required": True}}, "secrets": {"S": {"required": True}}}}}
+    assert _required_inputs(doc) == ["x"]
+    assert _required_secrets(doc) == ["S"]
+    assert _required_inputs({}) == [] and _required_secrets({}) == []
+
+
+# --- README snippet ---------------------------------------------------------------
+#
+# README.adoc shows the Maven caller a reader copies. It must grant exactly what the
+# example fixture grants, or the docs teach a caller that the test above rejects --
+# which is how the snippet came to have no `permissions:` block at all (#251).
+
+YAML_BLOCK = re.compile(r"\[source,yaml\]\n----\n(.*?)\n----", re.DOTALL)
+
+
+def _readme_snippet(workflow_name):
+    """The first YAML snippet in README.adoc that calls `workflow_name`, parsed."""
+    for block in YAML_BLOCK.findall(README.read_text(encoding="utf-8")):
+        if workflow_name in block:
+            return yaml.safe_load(block)
+    raise AssertionError(f"README.adoc has no YAML snippet calling {workflow_name}")
+
+
+def test_the_readme_snippet_grants_what_the_maven_example_grants():
+    readme = _readme_snippet("reusable-maven-build.yml")
+    example = _load(EXAMPLES / "maven-build-caller.yml")
+    assert readme["permissions"] == example["permissions"]
+
+
+def test_the_readme_snippet_check_can_actually_fail():
+    """The extractor finds a real snippet, and a reduced grant would be caught."""
+    readme = _readme_snippet("reusable-maven-build.yml")
+    assert readme["permissions"].get("actions") == "read"
+    without_actions = {scope: level for scope, level in readme["permissions"].items() if scope != "actions"}
+    assert without_actions != _load(EXAMPLES / "maven-build-caller.yml")["permissions"]
 
 
 # --- Push trigger of the build callers --------------------------------------------
