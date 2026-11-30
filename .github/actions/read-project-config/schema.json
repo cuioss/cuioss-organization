@@ -336,6 +336,12 @@
           "description": "Let the org Dependabot sweeper merge this repo's labelled Dependabot PRs. Set false to opt out.",
           "default": true
         },
+        "dependabot-automerge-types": {
+          "type": "string",
+          "description": "Comma-separated semver update types the Dependabot labeller marks as eligible (major, minor, patch). Overrides the caller's allowed-update-types input.",
+          "default": "minor,patch",
+          "pattern": "^\\s*(major|minor|patch)\\s*(,\\s*(major|minor|patch)\\s*)*$"
+        },
         "auto-merge-build-timeout": {
           "type": "integer",
           "description": "Timeout in seconds to wait for CI checks before auto-merging (deprecated, ignored by current workflow)",
