@@ -60,11 +60,17 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The policy is read from the DEFAULT BRANCH, never from the pull request under
-      # review: a PR that could set its own update-type policy would decide whether it
-      # is auto-mergeable. This also lets a repository state the policy once in
-      # project.yml instead of in every caller (the project.yml value wins over the
-      # allowed-update-types input, see read-project-config).
+      # The project.yml policy is read from the DEFAULT BRANCH, never from the pull request
+      # under review: a PR that could set its own update-type policy would decide whether it
+      # is auto-mergeable. This also lets a repository state the policy once in project.yml
+      # instead of in every caller (the project.yml value wins over the allowed-update-types
+      # input, see read-project-config).
+      #
+      # When project.yml has no such key the caller's allowed-update-types input applies, and
+      # the checkout says nothing about where that value came from: a same-repo PR runs its own
+      # copy of the caller workflow. The job stays safe because it only runs for
+      # github.actor == 'dependabot[bot]', an identity Dependabot controls and which does not
+      # edit workflow files.
       - name: Checkout project.yml from the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

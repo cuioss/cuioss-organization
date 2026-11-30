@@ -617,11 +617,11 @@ class TestGitHubAutomationSection:
         assert result.returncode == 0
         assert "dependabot-automerge-types=patch,minor" in result.stdout
 
-    @pytest.mark.parametrize("value", ["''", "major,feature", "everything"])
-    def test_unknown_dependabot_automerge_type_is_an_error(self, temp_dir, value):
-        """Should fail on an unknown or empty policy instead of silently changing it."""
+    @pytest.mark.parametrize("written", ["''", "major,feature", "everything", "minor,,patch", "minor,", "',minor'"])
+    def test_unknown_dependabot_automerge_type_is_an_error(self, temp_dir, written):
+        """Should fail on an unknown, empty or malformed policy instead of silently changing it."""
         config = temp_dir / "project.yml"
-        config.write_text(f"github-automation:\n  dependabot-automerge-types: {value}")
+        config.write_text(f"github-automation:\n  dependabot-automerge-types: {written}")
         result = run_script(SCRIPT_PATH, "--config", str(config))
         assert result.returncode == 2
         assert "dependabot-automerge-types" in result.stderr

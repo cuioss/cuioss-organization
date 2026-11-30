@@ -158,13 +158,21 @@ def _dependabot_update_types(value: Any) -> str:
     empty value is an error and not a fallback: `minor,patch` would silently drop the
     type the author meant to add, and an empty list would label nothing while the
     repository still expects its minor updates to merge. Duplicates are collapsed
-    rather than rejected, so a hand-written `minor,patch,minor` keeps working.
+    rather than rejected, so a hand-written `minor,patch,minor` keeps working. An
+    empty element (`minor,,patch`, a trailing comma) IS rejected: the schema rejects
+    it too, and silently accepting here would leave the runtime and the documented
+    validator disagreeing about the same file.
     """
     raw = str(value).strip() if value is not None else ""
-    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    parts = [part.strip() for part in raw.split(",")]
     allowed = ", ".join(DEPENDABOT_UPDATE_TYPES)
-    if not parts:
+    if not raw:
         raise ValueError(f"github-automation.dependabot-automerge-types must list at least one of: {allowed}")
+    if "" in parts:
+        raise ValueError(
+            "github-automation.dependabot-automerge-types must not contain an empty entry "
+            f"(a leading, trailing or doubled comma); expected a comma-separated subset of {allowed}"
+        )
     unknown = [part for part in parts if part not in DEPENDABOT_UPDATE_TYPES]
     if unknown:
         raise ValueError(
