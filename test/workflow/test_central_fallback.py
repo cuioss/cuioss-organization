@@ -234,8 +234,13 @@ def test_sonar_build_stands_down_only_when_the_build_leg_analyses():
     condition = _build_workflow()["jobs"]["sonar-build"]["if"]
     # off by default: the job still runs when the key is not 'true'
     assert "needs.config.outputs.sonar-run-in-build != 'true'" in condition
-    # and when the primary Java version is not in the matrix, no leg would analyse: the job must still run
-    assert "contains(fromJson(needs.config.outputs.java-versions), needs.config.outputs.java-version)" in condition
+    # and when the primary Java version is not in the matrix, no leg would analyse: the job must still run.
+    # The question is asked of the matrix THIS event builds (java-versions-matrix): with
+    # maven-build.java-versions-pull-request a pull request can build a shorter list, and a
+    # java-version outside it must still get its own analysis job.
+    assert (
+        "contains(fromJson(needs.config.outputs.java-versions-matrix), needs.config.outputs.java-version)" in condition
+    )
 
 
 def test_build_leg_analyses_exactly_when_it_is_the_primary_leg():

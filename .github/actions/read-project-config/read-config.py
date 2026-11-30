@@ -295,6 +295,10 @@ def _consumer_matrix(value: Any) -> str:
 FIELD_REGISTRY: list[tuple[list[str], str, Any, TransformFn, str | None]] = [
     # maven-build section
     (["maven-build", "java-versions"], "java-versions", '["21","25"]', None, "java-versions"),
+    # The matrix a pull_request run builds. Unset means "the same list as every other event",
+    # so a repository can build one version on pull requests and keep the full list on main
+    # and in the merge queue. Filled in by resolve_fields from the resolved java-versions.
+    (["maven-build", "java-versions-pull-request"], "java-versions-pull-request", None, None, None),
     (["maven-build", "java-version"], "java-version", "21", None, "java-version"),
     (["maven-build", "enable-snapshot-deploy"], "enable-snapshot-deploy", True, None, "enable-snapshot-deploy"),
     (
@@ -512,6 +516,12 @@ def resolve_fields(data: dict, caller_inputs: dict | None = None) -> dict[str, t
     if resolved["sign-artifacts"][0] == "":
         unsigned = resolved["deploy-target"][0] == DEPLOY_TARGET_GITHUB_PACKAGES
         resolved["sign-artifacts"] = ("false" if unsigned else "true", "default")
+
+    # java-versions-pull-request has no fixed default either: unset means the same list as
+    # every other event, so it inherits whatever java-versions resolved to — project.yml or
+    # a caller input — and the two can never drift apart.
+    if resolved["java-versions-pull-request"][0] == "":
+        resolved["java-versions-pull-request"] = resolved["java-versions"]
 
     return resolved
 

@@ -350,7 +350,7 @@ jobs:
 |`npm-cache`
 |boolean
 |`false`
-|Cache npm packages (for frontend projects)
+|Cache the npm download cache and `node_modules` in the Maven build and integration-test lanes (see <<npm_caching>>)
 
 |`maven-profiles-snapshot`
 |string
@@ -392,6 +392,31 @@ jobs:
 |`github-packages-deploy`
 |`'true'` when `maven-build.deploy-target` is `github-packages` and the run met every condition under which `deploy-snapshot` would otherwise publish to Maven Central: default branch, snapshot deploy enabled, not a docs-only change, `build` and `quarkus-alignment` successful, `sonar-build` successful or skipped. Empty or `'false'` otherwise. See <<Publishing to GitHub Packages>>.
 |===
+
+=== Java Versions per Event
+
+`maven-build.java-versions` is the matrix for every event. A repository that wants a shorter
+matrix on pull requests states it separately:
+
+[source,yaml]
+----
+maven-build:
+  java-versions: '["21","25"]'
+  java-versions-pull-request: '["21"]'   # optional; omitted means the same list
+----
+
+`pull_request` runs then build only `["21"]`, while a push to `main` and the merge queue still
+build both versions — so the full matrix stays gated where it lands, and a pull request does not
+pay a second runner for a Java version whose result is already known from `main`. Omit
+`java-versions-pull-request` and nothing changes.
+
+The selection is made once in the `config` job and both consumers read it: the `build` matrix and
+the `sonar-build` decision that asks whether `maven-build.java-version` is in the matrix at all
+(with `sonar.run-in-build`, the analysis runs in the primary leg only when it is). Cutting the
+list below `java-version` therefore never loses the analysis — `sonar-build` runs instead.
+
+This is a repository-level choice, like `ci.push-builds`: there is no workflow input for it, so a
+caller cannot make a repository build a matrix its `project.yml` does not declare.
 
 === SonarCloud Quality Gate Enforcement
 
@@ -465,6 +490,31 @@ Maven Central throttles shared CI runner addresses (`403`, `429`). The jobs that
 
 The jobs that publish (`deploy-snapshot`, the release workflow, the GitHub Packages deploy) hold the Sonatype or
 registry credentials and never resolve through the mirror. `test_central_fallback.py` pins both facts.
+
+[[npm_caching]]
+=== npm caching
+
+`maven-build.npm-cache: true` (or the `npm-cache` input, where `project.yml` does not set the key) turns on one cache
+in the Maven build lane and one in the integration-test lane. Without it nothing npm-related is cached at all.
+
+What the cache holds:
+
+* `~/.npm` — npm's download cache, so an already fetched tarball is not re-downloaded;
+* `**/node_modules` in the Maven build lane — installed trees, so `frontend-maven-plugin`'s `npm ci` links instead of
+  downloading and unpacking every dependency again.
+
+The key is a hash of `**/package-lock.json` and `**/package.json`, with a `${{ runner.os }}-npm-` restore prefix, so a
+dependency change misses and a stale hit is overwritten rather than reused.
+
+What it does **not** cache: the Node distribution itself. `frontend-maven-plugin` unpacks Node into `target/node`,
+which is inside `target/` and removed by `mvn clean`, so every run unpacks it again (about 5 s locally). Caching it
+would need a key on the `frontend-maven-plugin` version and a path the plugin does not own; that trade-off has not
+been measured to be worth it, so this documentation claims no saving for it.
+
+Turn it on when the build has a real frontend (`package-lock.json` committed and `npm ci` in the build). It is off by
+default because a cache restore and save of `node_modules` is a net cost for a project without one. Note that the
+cache does not carry over to another lane: the integration-test lane caches `~/.npm` only, so its `npm ci` still
+re-installs modules even with the key on.
 
 === Quarkus / smallrye-config Alignment
 
@@ -1309,6 +1359,11 @@ jobs:
 |-
 |Newline-separated Maven arguments. Each line becomes a separate `./mvnw` invocation (required)
 
+|`skip-upstream-checks`
+|boolean
+|`false`
+|Append `-Dskip.surefire=true -Dskip.npm.test=true -Dskip.lint=true -Dskip.typecheck=true` to every Maven line, so a lane that builds upstream modules with `-am` re-runs only the failsafe `*IT` tests. The properties are the cuioss plugin convention and are inert where a project does not define them; a project with its own names keeps this `false` and passes its flags through `maven-args-input`
+
 |`npm-cache`
 |boolean
 |`false`
@@ -1338,6 +1393,30 @@ NOTE: Pages deployment uses the cuioss-release-bot app token, not a PAT. Secrets
 NOTE: With `maven-build.github-token-env: true` in `project.yml` the test step starts Maven with
 `GITHUB_TOKEN` set to the workflow token; see <<GITHUB_TOKEN for Maven Steps>>. The caller's
 permissions stay `contents: read`.
+
+=== Skipping the Upstream Checks
+
+A caller whose integration-test module builds its upstream modules with `-am` re-runs their Surefire
+suites, the frontend tests, lint and type check — all of which the build lane has already run on the
+same commit. `skip-upstream-checks: true` appends the documented skip properties to every Maven line:
+
+[source,yaml]
+----
+jobs:
+  integration-tests:
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@a7e76c841bc9bf8bb91be66c979762724956016c # v0.46.0
+    with:
+      report-name: functional-tests
+      maven-args-input: |
+        verify -Pintegration-tests -pl integration-tests -am
+      skip-upstream-checks: true
+      reports-folder: integration-tests/target/report
+----
+
+The failsafe `*IT` tests still run — only the upstream checks are skipped. The property names are the
+cuioss plugin convention (`skip.surefire`, `skip.npm.test`, `skip.lint`, `skip.typecheck`) and are inert
+for a project that does not define them; a project that names them differently keeps `false` and adds
+its own `-D` flags to `maven-args-input`, exactly as before this input existed.
 
 == Scorecards
 

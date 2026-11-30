@@ -23,6 +23,11 @@
           "default": "[\"21\",\"25\"]",
           "examples": ["[\"21\",\"25\"]", "[\"17\",\"21\"]"]
         },
+        "java-versions-pull-request": {
+          "type": "string",
+          "description": "JSON array of Java versions a pull_request run builds. Unset means the same list as every other event; main (push) and the merge queue always build java-versions.",
+          "examples": ["[\"21\"]"]
+        },
         "java-version": {
           "type": "string",
           "description": "Primary Java version for Sonar analysis and snapshot deploy",
