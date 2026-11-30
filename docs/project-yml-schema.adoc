@@ -190,6 +190,7 @@ through its workflow inputs (see link:Workflows.adoc[Workflows]). It does honour
 
 |`github-automation.auto-merge-build-versions` |boolean |`true` |Auto-merge workflow update PRs when CI checks pass
 |`github-automation.dependabot-automerge` |boolean |`true` |Let the org Dependabot sweeper merge this repo's labelled Dependabot PRs. Set `false` to opt out.
+|`github-automation.dependabot-automerge-types` |string |`'minor,patch'` |Comma-separated semver update types `reusable-dependabot-auto-merge.yml` marks eligible (`major`, `minor`, `patch`). Overrides the caller's `allowed-update-types` input, so the policy is stated once per repository.
 |===
 
 ==== cuioss-review-bot Section
@@ -371,6 +372,7 @@ The propagation script directly searches for `<version.cui.test.juli.logger>OLD<
 
 |`github-automation.auto-merge-build-versions` |boolean |`true` |Auto-merge workflow update PRs when CI checks pass
 |`github-automation.dependabot-automerge` |boolean |`true` |Let the org Dependabot sweeper merge this repo's labelled Dependabot PRs
+|`github-automation.dependabot-automerge-types` |string |`'minor,patch'` |Comma-separated semver update types the Dependabot labeller marks eligible
 |`github-automation.auto-merge-build-timeout` |integer |`300` |Timeout in seconds to wait for CI checks (deprecated; ignored by modern workflow runs)
 |===
 
@@ -431,6 +433,7 @@ pages:
 github-automation:
   auto-merge-build-versions: true
   dependabot-automerge: true     # false opts this repo out of the Dependabot sweeper
+  dependabot-automerge-types: minor,patch  # add major to let major bumps merge unattended
 
 # PR review charter (read by reusable-cuioss-review-bot.yml from the default branch)
 cuioss-review-bot:

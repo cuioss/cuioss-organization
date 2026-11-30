@@ -133,6 +133,10 @@ PUSH_BUILDS_DEFAULT_BRANCH_ONLY = "default-branch-only"
 PUSH_BUILDS_DEDUPLICATED = "deduplicated"
 PUSH_BUILDS = (PUSH_BUILDS_DEFAULT_BRANCH_ONLY, PUSH_BUILDS_DEDUPLICATED)
 
+# The semver update types reusable-dependabot-auto-merge.yml may label. `minor,patch` is
+# the historical policy: major updates stay for a human unless a repository opts in.
+DEPENDABOT_UPDATE_TYPES = ("major", "minor", "patch")
+
 
 def _push_builds(value: Any) -> str:
     """Validate `ci.push-builds`.
@@ -145,6 +149,41 @@ def _push_builds(value: Any) -> str:
     if s not in PUSH_BUILDS:
         raise ValueError(f"ci.push-builds must be one of: {', '.join(PUSH_BUILDS)}")
     return s
+
+
+def _dependabot_update_types(value: Any) -> str:
+    """Validate `github-automation.dependabot-automerge-types`.
+
+    A comma-separated subset of major, minor and patch, in any order. An unknown or
+    empty value is an error and not a fallback: `minor,patch` would silently drop the
+    type the author meant to add, and an empty list would label nothing while the
+    repository still expects its minor updates to merge. Duplicates are collapsed
+    rather than rejected, so a hand-written `minor,patch,minor` keeps working. An
+    empty element (`minor,,patch`, a trailing comma) IS rejected: the schema rejects
+    it too, and silently accepting here would leave the runtime and the documented
+    validator disagreeing about the same file.
+    """
+    raw = str(value).strip() if value is not None else ""
+    parts = [part.strip() for part in raw.split(",")]
+    allowed = ", ".join(DEPENDABOT_UPDATE_TYPES)
+    if not raw:
+        raise ValueError(f"github-automation.dependabot-automerge-types must list at least one of: {allowed}")
+    if "" in parts:
+        raise ValueError(
+            "github-automation.dependabot-automerge-types must not contain an empty entry "
+            f"(a leading, trailing or doubled comma); expected a comma-separated subset of {allowed}"
+        )
+    unknown = [part for part in parts if part not in DEPENDABOT_UPDATE_TYPES]
+    if unknown:
+        raise ValueError(
+            "github-automation.dependabot-automerge-types must be a comma-separated subset of "
+            f"{allowed}; got: {', '.join(unknown)}"
+        )
+    ordered: list[str] = []
+    for part in parts:
+        if part not in ordered:
+            ordered.append(part)
+    return ",".join(ordered)
 
 
 def _deploy_target(value: Any) -> str:
@@ -363,6 +402,16 @@ FIELD_REGISTRY: list[tuple[list[str], str, Any, TransformFn, str | None]] = [
     (["pyprojectx", "pre-verify-args"], "pyprojectx-pre-verify-args", "", _sanitize_shell_args, "pre-verify-args"),
     # github-automation section
     (["github-automation", "auto-merge-build-versions"], "auto-merge-build-versions", True, None, None),
+    # Which Dependabot update types the labeller marks. The workflow input maps to it so
+    # existing callers keep working; project.yml wins, so a repository states the policy
+    # once instead of in every caller.
+    (
+        ["github-automation", "dependabot-automerge-types"],
+        "dependabot-automerge-types",
+        "minor,patch",
+        _dependabot_update_types,
+        "allowed-update-types",
+    ),
     # consumers list (special case: transform list to space-separated string)
     (["consumers"], "consumers", [], lambda x: " ".join(x) if isinstance(x, list) else "", None),
     # The same list, parsed and grouped by owner (see _consumer_matrix)
