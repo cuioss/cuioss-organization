@@ -353,6 +353,7 @@ class TestConsumerMatrix:
             "pm-mcp-clients",
             "pm-mcp-core",
             "pm-mcp-parent",
+            "pm-mcp-verification",
         ]
         assert by_owner["plan-marshall"] == plan_marshall
         assert not set(plan_marshall) & set(by_owner["cuioss"])

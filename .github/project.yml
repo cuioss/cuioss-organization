@@ -34,5 +34,6 @@ consumers:
   - plan-marshall/pm-mcp-clients
   - plan-marshall/pm-mcp-core
   - plan-marshall/pm-mcp-parent
+  - plan-marshall/pm-mcp-verification
   - playwright-test-artifacts
   - TokenSheriff
