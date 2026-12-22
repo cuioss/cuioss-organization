@@ -17,7 +17,7 @@ on:
         description: 'Java version to use'
         required: false
         type: string
-        default: '21'
+        default: '25'
       maven-profiles:
         description: 'Maven profiles for release (comma-separated)'
         required: false
