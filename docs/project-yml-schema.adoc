@@ -92,9 +92,9 @@ jobs:
 |===
 |Field |Type |Default |Description 
 
-|`maven-build.java-versions` |string |`'["21","25"]'` |JSON array of Java versions for matrix build 
+|`maven-build.java-versions` |string |`'["25","27"]'` |JSON array of Java versions for matrix build 
 |`maven-build.java-versions-pull-request` |string |the `java-versions` list |JSON array of Java versions a `pull_request` run builds. Unset means the same list as every other event; `main` (push) and the merge queue always build `java-versions`
-|`maven-build.java-version` |string |`'21'` |Primary Java version for Sonar, deploy, and release 
+|`maven-build.java-version` |string |`'25'` |Primary Java version for Sonar, deploy, and release 
 |`maven-build.enable-snapshot-deploy` |boolean |`true` |Deploy snapshots to Maven Central 
 |`maven-build.maven-profiles-snapshot` |string |`'release-snapshot,javadoc'` |Maven profiles for snapshot deployment 
 |`maven-build.maven-profiles-release` |string |`'release,javadoc'` |Maven profiles for release 
@@ -402,9 +402,9 @@ ci:
 
 # Build configuration (read by maven-build.yml AND maven-release.yml)
 maven-build:
-  java-versions: '["21","25"]'
-  java-version: '21'
-  # java-versions-pull-request: '["21"]'  # shorter PR matrix; main and the merge queue keep java-versions
+  java-versions: '["25","27"]'
+  java-version: '25'
+  # java-versions-pull-request: '["25"]'  # shorter PR matrix; main and the merge queue keep java-versions
   enable-snapshot-deploy: true
   maven-profiles-snapshot: 'release-snapshot,javadoc'
   maven-profiles-release: 'release,javadoc'

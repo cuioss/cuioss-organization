@@ -333,12 +333,12 @@ def _consumer_matrix(value: Any) -> str:
 # caller-inputs (direct use of the action, release.yml).
 FIELD_REGISTRY: list[tuple[list[str], str, Any, TransformFn, str | None]] = [
     # maven-build section
-    (["maven-build", "java-versions"], "java-versions", '["21","25"]', None, "java-versions"),
+    (["maven-build", "java-versions"], "java-versions", '["25","27"]', None, "java-versions"),
     # The matrix a pull_request run builds. Unset means "the same list as every other event",
     # so a repository can build one version on pull requests and keep the full list on main
     # and in the merge queue. Filled in by resolve_fields from the resolved java-versions.
     (["maven-build", "java-versions-pull-request"], "java-versions-pull-request", None, None, None),
-    (["maven-build", "java-version"], "java-version", "21", None, "java-version"),
+    (["maven-build", "java-version"], "java-version", "25", None, "java-version"),
     (["maven-build", "enable-snapshot-deploy"], "enable-snapshot-deploy", True, None, "enable-snapshot-deploy"),
     (
         ["maven-build", "maven-profiles-snapshot"],

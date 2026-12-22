@@ -7,7 +7,7 @@ on:
         description: 'JSON array of Java versions to test'
         required: false
         type: string
-        default: '["21","25"]'
+        default: '["25","27"]'
       enable-sonar:
         description: 'Enable SonarCloud analysis'
         required: false
@@ -37,7 +37,7 @@ on:
         description: 'Java version for Sonar analysis and snapshot deploy'
         required: false
         type: string
-        default: '21'
+        default: '25'
       skip-on-docs-only:
         description: 'Skip build when only documentation/config files changed'
         required: false

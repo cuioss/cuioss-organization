@@ -101,7 +101,7 @@ on:
         description: 'Java version for the test job (project.yml maven-build.java-version wins when set)'
         required: false
         type: string
-        default: '21'
+        default: '25'
     secrets:
       RELEASE_APP_ID:
         required: false

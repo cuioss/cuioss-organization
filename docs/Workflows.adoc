@@ -281,8 +281,8 @@ release:
   next-version: 1.1.0-SNAPSHOT
 
 maven-build:
-  java-versions: '["21","25"]'
-  java-version: '21'
+  java-versions: '["25","27"]'
+  java-version: '25'
 
 sonar:
   project-key: cuioss_my-project
@@ -334,7 +334,7 @@ jobs:
 
 |`java-versions`
 |string
-|`["21","25"]`
+|`["25","27"]`
 |JSON array of Java versions
 
 |`enable-sonar`
@@ -401,11 +401,11 @@ matrix on pull requests states it separately:
 [source,yaml]
 ----
 maven-build:
-  java-versions: '["21","25"]'
-  java-versions-pull-request: '["21"]'   # optional; omitted means the same list
+  java-versions: '["25","27"]'
+  java-versions-pull-request: '["25"]'   # optional; omitted means the same list
 ----
 
-`pull_request` runs then build only `["21"]`, while a push to `main` and the merge queue still
+`pull_request` runs then build only `["25"]`, while a push to `main` and the merge queue still
 build both versions — so the full matrix stays gated where it lands, and a pull request does not
 pay a second runner for a Java version whose result is already known from `main`. Omit
 `java-versions-pull-request` and nothing changes.
@@ -864,7 +864,7 @@ same reason a deleted test is green.
 
 |`java-version`
 |string
-|`21`
+|`25`
 |Java version for release
 
 |`maven-profiles`
@@ -1371,7 +1371,7 @@ jobs:
 
 |`java-version`
 |string
-|`21`
+|`25`
 |Java version for the test job. `maven-build.java-version` in `project.yml` wins when set
 |===
 
