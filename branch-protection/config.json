@@ -63,7 +63,8 @@
       "cui-test-keycloak-integration",
       "cui-test-mockwebserver-junit5",
       "cui-test-value-objects",
-      "playwright-test-artifacts"
+      "playwright-test-artifacts",
+      "cui-workflow"
     ]
   }
 }
