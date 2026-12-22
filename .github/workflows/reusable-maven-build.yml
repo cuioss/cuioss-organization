@@ -606,7 +606,8 @@ jobs:
   # Assert the resolved io.smallrye.config family matches the smallrye release the
   # project's effective version.quarkus manages.
   #
-  # java-ee-10-bom pins io.smallrye.config:*, and those pins can beat the
+  # microprofile-bom pins io.smallrye.config:*, and a BOM inheriting cui-quarkus-parent
+  # carries the versions of its own Quarkus platform. Both can beat the
   # io.quarkus:quarkus-bom a consumer imports. Quarkus' deployment classes are compiled
   # against one specific smallrye-config release, so a mismatch fails augmentation at
   # runtime with "failed to access
@@ -618,7 +619,7 @@ jobs:
   # consumer-side facts: a consumer composes its own BOMs (import order decides which
   # smallrye pin wins), and cui-quarkus-parent explicitly SUPPORTS overriding
   # version.quarkus for an emergency pin — which moves quarkus-bom but not
-  # java-ee-10-bom's inherited smallrye pin, producing the split while the parent-side
+  # the smallrye pins of the other BOMs, producing the split while the parent-side
   # check still passes. So the assertion has to be made here, against what the consumer
   # actually resolves.
   #

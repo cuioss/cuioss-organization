@@ -3,8 +3,9 @@
 
 Why this exists
 ---------------
-``java-ee-10-bom`` pins ``io.smallrye.config:*``, and those pins beat the
-``io.quarkus:quarkus-bom`` a consumer imports. The resolved version therefore has to
+``microprofile-bom`` pins ``io.smallrye.config:*``, and a BOM that inherits
+``cui-quarkus-parent`` carries the versions of its own Quarkus platform. Both can beat
+the ``io.quarkus:quarkus-bom`` a consumer imports. The resolved version therefore has to
 equal the smallrye-config release Quarkus itself was built against. A *newer* one is
 not safe: Quarkus' deployment classes are compiled against one specific release, so
 even an internally coherent newer stack fails augmentation with
@@ -18,11 +19,11 @@ reasons that are consumer-side facts by construction:
 
 * **Consumers compose their own BOMs.** Which BOMs a reactor imports, and in which
   order, is decided in the consumer's POMs. A consumer BOM that pulls in
-  ``java-ee-10-bom`` re-introduces the smallrye pins downstream of anything the parent
+  ``microprofile-bom`` re-introduces the smallrye pins downstream of anything the parent
   can see.
 * **Overriding ``version.quarkus`` is supported.** ``cui-quarkus-parent`` explicitly
   allows a consumer to pin ``version.quarkus`` for an emergency fix. That moves
-  ``quarkus-bom`` but *not* ``java-ee-10-bom``'s inherited smallrye pin — so a
+  ``quarkus-bom`` but *not* the smallrye pins of the other BOMs — so a
   supported, documented action produces exactly the split this check hunts for, while
   the parent-side gate still passes.
 
