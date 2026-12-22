@@ -34,8 +34,8 @@ class TestDefaultValues:
         result = run_script(SCRIPT_PATH, "--config", str(temp_dir / "nonexistent.yml"))
         assert result.returncode == 0
         outputs = _parse_output(result.stdout)
-        assert outputs["java-versions"] == '["21","25"]'
-        assert outputs["java-version"] == "21"
+        assert outputs["java-versions"] == '["25","27"]'
+        assert outputs["java-version"] == "25"
 
     def test_default_boolean_values(self, temp_dir):
         """Should provide default boolean values."""
@@ -61,7 +61,7 @@ class TestConfigReading:
         """Should read java-versions array from config.
 
         Note: Lists in config are output as empty strings unless they have a
-        transform function. The default value '["21","25"]' is a JSON string,
+        transform function. The default value '["25","27"]' is a JSON string,
         not an actual list, so it gets output directly.
         """
         config = temp_dir / "project.yml"
@@ -635,7 +635,7 @@ class TestJavaVersionsPerEvent:
         """Should build the same matrix on every event when the key is absent."""
         result = run_script(SCRIPT_PATH, "--config", str(temp_dir / "nonexistent.yml"))
         outputs = _parse_output(result.stdout)
-        assert outputs["java-versions"] == '["21","25"]'
+        assert outputs["java-versions"] == '["25","27"]'
         assert outputs["java-versions-pull-request"] == outputs["java-versions"]
 
     def test_pull_request_versions_can_be_shorter(self, temp_dir):

@@ -22,7 +22,7 @@ jobs:
     with:
       # Explicit inputs apply where .github/project.yml does not set the same key;
       # project.yml wins wherever it does (resolved centrally by read-project-config)
-      java-versions: '["21","25"]'
+      java-versions: '["25","27"]'
       enable-sonar: true
       enable-snapshot-deploy: true
       npm-cache: true  # Enable for projects with frontend

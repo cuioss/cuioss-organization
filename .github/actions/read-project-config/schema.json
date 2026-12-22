@@ -20,19 +20,19 @@
         "java-versions": {
           "type": "string",
           "description": "JSON array of Java versions for matrix build",
-          "default": "[\"21\",\"25\"]",
-          "examples": ["[\"21\",\"25\"]", "[\"17\",\"21\"]"]
+          "default": "[\"25\",\"27\"]",
+          "examples": ["[\"25\",\"27\"]", "[\"21\",\"25\"]"]
         },
         "java-versions-pull-request": {
           "type": "string",
           "description": "JSON array of Java versions a pull_request run builds. Unset means the same list as every other event; main (push) and the merge queue always build java-versions.",
-          "examples": ["[\"21\"]"]
+          "examples": ["[\"25\"]"]
         },
         "java-version": {
           "type": "string",
           "description": "Primary Java version for Sonar analysis and snapshot deploy",
-          "default": "21",
-          "examples": ["21", "17"]
+          "default": "25",
+          "examples": ["25", "27"]
         },
         "enable-snapshot-deploy": {
           "type": "boolean",
