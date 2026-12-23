@@ -61,7 +61,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NS = "{http://maven.apache.org/POM/4.0.0}"
-QUARKUS_BOM_URL = "https://repo1.maven.org/maven2/io/quarkus/quarkus-bom/{v}/quarkus-bom-{v}.pom"
+QUARKUS_BOM_PATH = "io/quarkus/quarkus-bom/{v}/quarkus-bom-{v}.pom"
+# Maven Central first. The second is Google's mirror of it, the same fallback the Maven jobs use:
+# Central refuses (HTTP 429) many requests from GitHub's AWS runners for longer than the retries
+# below last. The mirror picks up new releases once a night, so it cannot replace Central.
+REPOSITORIES = (
+    "https://repo1.maven.org/maven2/",
+    "https://maven-central.storage-download.googleapis.com/maven2/",
+)
 QUARKUS_PROP = "version.quarkus"
 SMALLRYE_GROUP = "io.smallrye.config"
 SMALLRYE_ANCHOR = "smallrye-config"
@@ -145,23 +152,27 @@ def _deref(value: str, props: dict[str, str]) -> str:
     return value
 
 
+def _fetch_quarkus_bom(quarkus_version: str) -> ET.Element:
+    """The POM of ``io.quarkus:quarkus-bom:<version>``, from the first repository that answers."""
+    failures: list[str] = []
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        failures = []
+        for repository in REPOSITORIES:
+            url = repository + QUARKUS_BOM_PATH.format(v=quarkus_version)
+            try:
+                with urllib.request.urlopen(url, timeout=60) as resp:
+                    return ET.fromstring(resp.read())
+            except Exception as exc:  # network, 404, malformed — all are "cannot determine"
+                failures.append(f"could not fetch {url}: {exc}")
+        if attempt < FETCH_ATTEMPTS:
+            print(f"::warning::attempt {attempt}/{FETCH_ATTEMPTS}: {'; '.join(failures)}")
+            time.sleep(FETCH_BACKOFF_SECONDS)
+    raise Undetermined("; ".join(failures))
+
+
 def quarkus_smallrye_version(quarkus_version: str) -> str:
     """The smallrye-config release ``io.quarkus:quarkus-bom:<version>`` manages."""
-    url = QUARKUS_BOM_URL.format(v=quarkus_version)
-    last: Exception | None = None
-    for attempt in range(1, FETCH_ATTEMPTS + 1):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as resp:
-                root = ET.fromstring(resp.read())
-            break
-        except Exception as exc:  # network, 404, malformed — all are "cannot determine"
-            last = exc
-            if attempt < FETCH_ATTEMPTS:
-                print(f"::warning::could not fetch {url} (attempt {attempt}/{FETCH_ATTEMPTS}): {exc}")
-                time.sleep(FETCH_BACKOFF_SECONDS)
-    else:
-        raise Undetermined(f"could not fetch {url}: {last}")
-
+    root = _fetch_quarkus_bom(quarkus_version)
     props = _properties(root)
     for dep in root.iter(NS + "dependency"):
         if dep.findtext(NS + "groupId") == SMALLRYE_GROUP and dep.findtext(NS + "artifactId") == SMALLRYE_ANCHOR:
