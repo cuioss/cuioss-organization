@@ -543,7 +543,9 @@ jobs:
               exit 1
             fi
             echo ">>> ./mvnw -B --no-transfer-progress $line $SKIP_ARGS"
-            ./mvnw -B --no-transfer-progress $line $SKIP_ARGS
+            # Without /dev/null Maven inherits the rest of this list as its input, and a program
+            # started by the exec plugin can consume the commands that have not run yet.
+            ./mvnw -B --no-transfer-progress $line $SKIP_ARGS < /dev/null
           done <<< "$MAVEN_ARGS_INPUT"
 
       - name: Assemble test reports
