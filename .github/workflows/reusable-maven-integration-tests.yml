@@ -335,6 +335,82 @@ jobs:
           echo "::error::The Maven wrapper could not be downloaded after 5 attempts"
           exit 1
 
+      # PARENT POMS FROM THEIR GIT TAG. On the day of a cuioss-parent-pom release the new parent is in
+      # no cache yet, so every job asks Maven Central for it - and Central refuses (HTTP 429) many
+      # requests from GitHub's AWS runners for longer than the resolver retries. The fallback
+      # repository cannot help on that day: it picks up new releases only once a night. 21 of the
+      # 24 refusals after the 2.1.0 and 2.2.0 releases (2026-12-22) were this one file. The tag
+      # holds the same bytes as Central, so the POMs are put into ~/.m2 from there, without a token.
+      # Nothing happens when the parent is cached, is a SNAPSHOT or is not one of ours. The step
+      # NEVER fails a build: without the tag Maven asks Central, as before. The version comes from
+      # the checked out pom.xml, which a pull request controls, hence the strict pattern.
+      # The same step, byte for byte, sits in every job that resolves dependencies
+      # (test_parent_from_tag.py pins that).
+      - name: Take the cuioss parent POMs from their Git tag
+        run: |
+          python3 - <<'PY'
+          import re
+          import shutil
+          import subprocess
+          import tempfile
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          SOURCE = "https://github.com/cuioss/cuioss-parent-pom"
+          PARENTS = {"cui-parent-pom", "cui-java-bom", "cui-java-parent", "cui-quarkus-parent"}
+          NS = "{http://maven.apache.org/POM/4.0.0}"
+          repository = Path.home() / ".m2" / "repository"
+
+          def coordinates(pom):
+              """(groupId, artifactId, version) of a POM; group and version may come from its parent."""
+              root = ET.parse(pom).getroot()
+              def text(name):
+                  own = root.findtext(NS + name) or root.findtext(NS + "parent/" + NS + name)
+                  return (own or "").strip()
+              return text("groupId"), (root.findtext(NS + "artifactId") or "").strip(), text("version")
+
+          def target(group, artifact, version):
+              return repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
+
+          def seed():
+              parent = ET.parse("pom.xml").getroot().find(NS + "parent")
+              if parent is None:
+                  return "the project has no parent"
+              group, artifact, version = (
+                  (parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version")
+              )
+              if group != "de.cuioss" or artifact not in PARENTS:
+                  return "the parent is not published by cuioss-parent-pom"
+              if not re.fullmatch(r"[0-9]+([.][0-9]+)*", version):
+                  return "the parent version is not a release"
+              if target(group, artifact, version).is_file():
+                  return f"{artifact} {version} is cached"
+              with tempfile.TemporaryDirectory() as tmp:
+                  for command in (
+                      ["git", "init", "-q", tmp],
+                      ["git", "-C", tmp, "fetch", "-q", "--depth", "1", SOURCE, f"refs/tags/{version}"],
+                      ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
+                  ):
+                      subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
+                  poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
+                  if (group, artifact, version) not in poms:
+                      raise ValueError(f"tag {version} does not contain {artifact} {version}")
+                  added = 0
+                  for (pom_group, pom_artifact, pom_version), pom in poms.items():
+                      destination = target(pom_group, pom_artifact, pom_version)
+                      if pom_group == group and pom_version == version and not destination.exists():
+                          destination.parent.mkdir(parents=True, exist_ok=True)
+                          shutil.copyfile(pom, destination)
+                          added += 1
+              return f"took {added} POMs of cuioss-parent-pom {version} from its tag"
+
+          try:
+              print(seed())
+          except Exception as exc:
+              detail = (getattr(exc, "stderr", "") or str(exc)).strip().replace("\n", " ")
+              print(f"::warning::No parent POMs from the Git tag, Maven asks Maven Central instead: {detail}")
+          PY
+
       - name: Cache npm packages
         if: ${{ needs.config.outputs.npm-cache == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

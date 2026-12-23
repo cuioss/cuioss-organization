@@ -134,7 +134,20 @@ class TestQuarkusSmallryeVersion:
         mod = _load_module()
         with pytest.raises(mod.Undetermined):
             mod.quarkus_smallrye_version("3.39.2")
-        assert _urlopen.call_count == mod.FETCH_ATTEMPTS
+        assert _urlopen.call_count == mod.FETCH_ATTEMPTS * len(mod.REPOSITORIES)
+
+    @patch("urllib.request.urlopen")
+    def test_a_refusal_from_central_falls_through_to_the_mirror(self, mock_urlopen):
+        """Central refuses (429) requests from some runners for longer than the retries last."""
+        mod = _load_module()
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = QUARKUS_BOM_POM.encode()
+        mock_urlopen.side_effect = [OSError("HTTP Error 429: Too Many Requests"), response]
+
+        assert mod.quarkus_smallrye_version("4.0.2.1") == "3.17.2"
+        asked = [call.args[0] for call in mock_urlopen.call_args_list]
+        assert asked[0].startswith("https://repo1.maven.org/"), "Central stays the first choice"
+        assert asked[1].startswith("https://maven-central.storage-download.googleapis.com/")
 
 
 class TestCoordinateParsing:
