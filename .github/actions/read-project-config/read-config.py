@@ -45,8 +45,6 @@ def _sanitize_shell_value(value: Any) -> str:
     profiles, and path segments. Rejects any value containing shell
     metacharacters to prevent command injection via GITHUB_OUTPUT.
     """
-    import re
-
     s = str(value).strip() if value is not None else ""
     if not s:
         return ""
@@ -65,8 +63,6 @@ def _sanitize_glob_list(value: Any) -> str:
     """
     if not isinstance(value, list):
         return ""
-    import re
-
     safe_pattern = re.compile(r"^[a-zA-Z0-9_./*?\-\[\]{},]+$")
     parts = []
     for item in value:
@@ -89,8 +85,6 @@ def _sanitize_token_list(value: Any) -> str:
     error, which is more useful than silently dropping a mistyped goal and
     building something the caller did not ask for.
     """
-    import re
-
     s = str(value).strip() if value is not None else ""
     return re.sub(r"\s+", " ", s)
 
@@ -104,8 +98,6 @@ def _sanitize_shell_args(value: Any) -> str:
     rewrite intent). Mirrors _sanitize_shell_value, but permits spaces and '='
     so multiple flag-style arguments remain expressible.
     """
-    import re
-
     s = str(value).strip() if value is not None else ""
     if not s:
         return ""
