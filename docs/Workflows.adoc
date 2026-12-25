@@ -95,7 +95,7 @@ permissions:
 
 jobs:
   build:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
 ----
 
 This gives a Sonar pull-request analysis whenever a PR exists, no push/PR
@@ -151,7 +151,7 @@ permissions:
 
 jobs:
   build:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-npm-build.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-npm-build.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
 ----
 
 Like the Maven build, both workflows carry an always-green `conclusion` job that
@@ -317,7 +317,7 @@ permissions:
 
 jobs:
   build:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
@@ -706,7 +706,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -716,7 +716,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
 ----
 
 **Why a second job.** A GitHub Packages deploy needs `packages: write` on the job's token. A
@@ -783,7 +783,7 @@ on:
 jobs:
   release:
     if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-release.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-release.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -948,7 +948,7 @@ jobs:
     permissions:
       contents: write
     if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-release.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-release.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -959,7 +959,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     with:
       ref: ${{ needs.release.outputs.released-version }}
 ----
@@ -1016,7 +1016,7 @@ Read them from a downstream job in the calling workflow:
 ----
 jobs:
   release:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-release.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-release.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets: ...
 
   publish-image:
@@ -1139,7 +1139,7 @@ Snapshots, after the build (see <<Publishing to GitHub Packages>>):
     permissions:
       contents: read
       packages: write
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
 ----
 
 Releases, from the tag (see <<Releasing to GitHub Packages>>):
@@ -1152,7 +1152,7 @@ Releases, from the tag (see <<Releasing to GitHub Packages>>):
     permissions:
       contents: read
       packages: write
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     with:
       ref: ${{ needs.release.outputs.released-version }}
 ----
@@ -1254,7 +1254,7 @@ permissions:
 
 jobs:
   integration-tests:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     with:
       report-name: my-it-report
       maven-args-input: |
@@ -1288,7 +1288,7 @@ permissions:
 
 jobs:
   e2e-tests:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     with:
       report-name: e2e-playwright-report
       maven-args-input: |
@@ -1419,7 +1419,7 @@ same commit. `skip-upstream-checks: true` appends the documented skip properties
 ----
 jobs:
   integration-tests:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-integration-tests.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     with:
       report-name: functional-tests
       maven-args-input: |
@@ -1453,7 +1453,7 @@ permissions:
 
 jobs:
   analysis:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-scorecards.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-scorecards.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     permissions:
       security-events: write
       id-token: write
@@ -1493,7 +1493,7 @@ permissions:
 
 jobs:
   dependency-review:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-dependency-review.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-dependency-review.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     permissions:
       contents: read
       pull-requests: write
@@ -1545,7 +1545,7 @@ permissions:
 
 jobs:
   verify:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-pyprojectx-verify.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-pyprojectx-verify.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
 ----
 
 === Inputs
@@ -1633,7 +1633,7 @@ permissions:
 
 jobs:
   build:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-npm-build.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-npm-build.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 ----
@@ -1704,7 +1704,7 @@ jobs:
       contents: write
       id-token: write
     if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-npm-publish.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-npm-publish.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -1758,7 +1758,7 @@ on:
 
 jobs:
   auto-merge:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-dependabot-auto-merge.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0 # <version>
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-dependabot-auto-merge.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0 # <version>
     permissions:
       contents: write
       pull-requests: write
@@ -2024,7 +2024,7 @@ permissions:
 
 jobs:
   review:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-cuioss-review-bot.yml@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-cuioss-review-bot.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
     secrets:
       REVIEW_APP_ID: ${{ secrets.REVIEW_APP_ID }}
       REVIEW_APP_PRIVATE_KEY: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
