@@ -75,7 +75,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@13a7d52b3d099d1877b0258c83370900d7f13200 # v0.49.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 

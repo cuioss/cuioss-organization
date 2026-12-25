@@ -126,7 +126,7 @@ jobs:
 
       - name: Evaluate release guard
         id: guard
-        uses: cuioss/cuioss-organization/.github/actions/release-guard@13a7d52b3d099d1877b0258c83370900d7f13200 # v0.49.0
+        uses: cuioss/cuioss-organization/.github/actions/release-guard@4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
 
   release:
     needs: [guard]
@@ -165,7 +165,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@13a7d52b3d099d1877b0258c83370900d7f13200 # v0.49.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
@@ -393,7 +393,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 13a7d52b3d099d1877b0258c83370900d7f13200 # v0.49.0
+          ref: 4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
           sparse-checkout: workflow-scripts
 
       - name: Wait for Maven Central
@@ -507,7 +507,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 13a7d52b3d099d1877b0258c83370900d7f13200 # v0.49.0
+          ref: 4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
           sparse-checkout: workflow-scripts
 
       # Everything that originates in project.yml reaches the shell through `env:` and jq,
