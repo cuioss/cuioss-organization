@@ -5,7 +5,7 @@ running, and both must be pinned to the commit the release tags:
 
 1. A composite-action reference::
 
-       uses: cuioss/cuioss-organization/.github/actions/read-project-config@fa42ed8c88205dc3b31f1cf945c9e3a7a69cb9e0 # v0.49.0
+       uses: cuioss/cuioss-organization/.github/actions/read-project-config@757b04d28287918a4f4719865e6b8a898b55d89e # v0.50.0
 
 2. A self-checkout that puts ``workflow-scripts/`` on the runner::
 
