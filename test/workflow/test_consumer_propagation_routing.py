@@ -344,6 +344,15 @@ class TestDependencyHints:
         assert _option(calls[0], "--parent-artifact-id") == "cui-quarkus-parent"
         assert "--version-property" not in calls[0]["args"]
 
+    def test_a_parent_scope_hint_that_names_a_version_is_the_property(self, tmp_path):
+        rc, calls, rows, summary, log = _run_update(
+            tmp_path, *self.WORKFLOW, "cuioss", [_consumer("nifi-extensions", "version.cui.parent")]
+        )
+        assert rc == 0, log
+        assert _option(calls[0], "--scope") == "parent"
+        assert _option(calls[0], "--version-property") == "version.cui.parent"
+        assert "--parent-artifact-id" not in calls[0]["args"]
+
     def test_no_hint_passes_neither_option(self, tmp_path):
         rc, calls, rows, summary, log = _run_update(tmp_path, *self.WORKFLOW, "cuioss", [_consumer("cui-http")])
         assert rc == 0, log

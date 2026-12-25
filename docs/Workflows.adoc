@@ -491,7 +491,8 @@ Maven Central throttles shared CI runner addresses (`403`, `429`). The jobs that
 * take a missing `cuioss-parent-pom` parent from its Git tag before Maven runs. On the day of a parent release no cache
   has the new version, the mirror picks it up only the following night, and Central refuses many requests from GitHub's
   AWS runners for longer than the retries last. The tag holds the same bytes as Central. The step needs no token and
-  never fails a build: without the tag, Maven asks Central as before. `test_parent_from_tag.py` covers it.
+  never fails a build: without the tag, Maven asks Central as before. A project below `pm-mcp-parent` is served the same
+  way; the tag of `pm-mcp-parent` tells which `cuioss-parent-pom` version it needs. `test_parent_from_tag.py` covers it.
 
 The alignment script reads the Quarkus BOM from Central and, when Central refuses, from the same mirror.
 

@@ -2,7 +2,8 @@
 """Update a Maven dependency version in a consumer repository.
 
 Supports two scopes:
-- parent: Updates the <parent> POM version directly
+- parent: Updates the <parent> POM version directly, or, with
+  --version-property, the property of a consumer that only imports the BOMs
 - dependency: Updates a named version property across all POM files
   (requires --version-property)
 
@@ -34,6 +35,16 @@ Usage:
         --new-version 1.7.2 \
         --scope parent \
         --parent-artifact-id cui-quarkus-parent
+
+    # Parent scope where the consumer has a parent of its own and imports the BOMs
+    # of the released reactor through a property (nifi-extensions):
+    ./update-consumer-dependency.py \
+        --repo nifi-extensions \
+        --group-id de.cuioss \
+        --artifact-id cui-java-parent \
+        --new-version 2.2.0 \
+        --scope parent \
+        --version-property version.cui.parent
 """
 
 import argparse
@@ -183,9 +194,12 @@ def update_consumer_dependency(
     """Update a Maven dependency in a consumer repository.
 
     Args:
-        version_property: Property name for scope=dependency (required for
-            that scope). The named property is updated directly across all
-            POM files.
+        version_property: Property name, required for scope=dependency. The named
+            property is updated directly across all POM files. With scope=parent
+            it is for a consumer that does not inherit from the released reactor
+            but imports its BOMs with this property as their version; the property
+            is updated instead of the <parent>. A property no POM defines is an
+            error in both scopes: "no changes needed" would hide the miss.
         parent_artifact_id: Overrides artifact_id for scope=parent only, for a
             consumer that inherits a different parent of the same reactor.
             The parent matcher is an exact artifactId match, so without this a
@@ -203,10 +217,14 @@ def update_consumer_dependency(
     # which doubles as the PR title. Naming the propagated artifact there would
     # report the wrong artifact on exactly the consumers this override exists for.
     effective_artifact_id = parent_artifact_id if scope == "parent" and parent_artifact_id else artifact_id
+    subject = f"{group_id}:{effective_artifact_id}"
+    if scope == "parent" and version_property:
+        # Neither the parent nor any single BOM: the property is all this consumer has.
+        effective_artifact_id = subject = version_property
     branch = _make_branch_name(effective_artifact_id, new_version)
     branch_prefix = _make_branch_prefix(effective_artifact_id)
 
-    print(f"::group::Processing {full_repo} ({scope}: {group_id}:{effective_artifact_id})")
+    print(f"::group::Processing {full_repo} ({scope}: {subject})")
 
     with tempfile.TemporaryDirectory() as tmp:
         repo_dir = Path(tmp) / Path(repo).name
@@ -237,7 +255,7 @@ def update_consumer_dependency(
         old_version = None
         changed_files: list[Path] = []
 
-        if scope == "parent":
+        if scope == "parent" and not version_property:
             # Only check root pom.xml for parent
             root_pom = repo_dir / "pom.xml"
             if not root_pom.exists():
@@ -252,7 +270,7 @@ def update_consumer_dependency(
                 root_pom.write_text(updated, encoding="utf-8")
                 changed_files.append(root_pom)
 
-        elif scope == "dependency":
+        else:
             if not version_property:
                 print("::error::--version-property is required for scope=dependency")
                 print("::endgroup::")
@@ -260,6 +278,10 @@ def update_consumer_dependency(
                     STATUS_ERROR,
                     error="--version-property is required for scope=dependency",
                 )
+
+            if not any(_build_property_pattern(version_property).search(pom) for pom in all_pom_contents.values()):
+                print("::endgroup::")
+                return make_result(STATUS_ERROR, error=f"No pom.xml defines the property {version_property}")
 
             old_ver, extra_poms = update_property_version(all_pom_contents, version_property, new_version)
             if old_ver:
@@ -273,7 +295,7 @@ def update_consumer_dependency(
         # Check for actual changes
         diff_result = run_git(["diff", "--quiet"], cwd=repo_dir, check=False)
         if diff_result.returncode == 0:
-            print(f"No changes needed for {group_id}:{effective_artifact_id}")
+            print(f"No changes needed for {subject}")
             close_stale_prs(
                 full_repo,
                 branch_prefix,
@@ -282,7 +304,7 @@ def update_consumer_dependency(
             print("::endgroup::")
             return make_result(STATUS_NO_CHANGES)
 
-        print(f"Updating {group_id}:{effective_artifact_id} from {old_version} to {new_version}")
+        print(f"Updating {subject} from {old_version} to {new_version}")
 
         # Create branch and commit
         run_git(["checkout", "-b", branch], cwd=repo_dir)
@@ -298,7 +320,7 @@ def update_consumer_dependency(
 
         # Create PR
         pr_body = (
-            f"Updates `{group_id}:{effective_artifact_id}` "
+            f"Updates `{subject}` "
             f"from `{old_version}` to `{new_version}`\n\n"
             "This PR was automatically created by the cuioss-organization release workflow."
         )
@@ -344,7 +366,8 @@ def main() -> None:
     parser.add_argument(
         "--version-property",
         default=None,
-        help="Version property name (required for --scope dependency). Example: version.cui.test.juli.logger",
+        help="Version property name. Required for --scope dependency; with --scope parent for a consumer "
+        "that imports the BOMs of the reactor instead of inheriting from it. Example: version.cui.parent",
     )
     parser.add_argument(
         "--parent-artifact-id",
