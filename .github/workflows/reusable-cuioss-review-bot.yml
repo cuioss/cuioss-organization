@@ -199,7 +199,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
+          ref: 27cb9fdd64c4ad5133f64b6bbe99d7e80baee18d # v0.51.0
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
@@ -346,7 +346,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
+          ref: 27cb9fdd64c4ad5133f64b6bbe99d7e80baee18d # v0.51.0
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
@@ -742,7 +742,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 4dc25834b52691ac899bde38a142fb5107e7b4b3 # v0.50.0
+          ref: 27cb9fdd64c4ad5133f64b6bbe99d7e80baee18d # v0.51.0
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
