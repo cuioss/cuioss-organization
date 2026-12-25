@@ -544,6 +544,7 @@ jobs:
       # repository cannot help on that day: it picks up new releases only once a night. 21 of the
       # 24 refusals after the 2.1.0 and 2.2.0 releases (2026-12-22) were this one file. The tag
       # holds the same bytes as Central, so the POMs are put into ~/.m2 from there, without a token.
+      # A project below pm-mcp-parent, which inherits from one of ours, is served the same way.
       # Nothing happens when the parent is cached, is a SNAPSHOT or is not one of ours. The step
       # NEVER fails a build: without the tag Maven asks Central, as before. The version comes from
       # the checked out pom.xml, which a pull request controls, hence the strict pattern.
@@ -561,6 +562,8 @@ jobs:
 
           SOURCE = "https://github.com/cuioss/cuioss-parent-pom"
           PARENTS = {"cui-parent-pom", "cui-java-bom", "cui-java-parent", "cui-quarkus-parent"}
+          # A parent that inherits from one of ours: its own tag tells the version of ours.
+          BETWEEN = {("de.planmarshall", "pm-mcp-parent"): "https://github.com/plan-marshall/pm-mcp-parent"}
           NS = "{http://maven.apache.org/POM/4.0.0}"
           repository = Path.home() / ".m2" / "repository"
 
@@ -575,31 +578,51 @@ jobs:
           def target(group, artifact, version):
               return repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
 
+          def parent_of(pom):
+              """(groupId, artifactId, version) of the parent a POM names, or None."""
+              parent = ET.parse(pom).getroot().find(NS + "parent")
+              if parent is None:
+                  return None
+              return tuple((parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version"))
+
+          def is_release(version):
+              return re.fullmatch(r"[0-9]+([.][0-9]+)*", version)
+
+          def poms_of_tag(source, version, wanted, tmp):
+              """{coordinates: file} of every POM of the tag, which has to contain the wanted one."""
+              for command in (
+                  ["git", "init", "-q", tmp],
+                  ["git", "-C", tmp, "fetch", "-q", "--depth", "1", source, f"refs/tags/{version}"],
+                  ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
+              ):
+                  subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
+              poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
+              if wanted not in poms:
+                  raise ValueError(f"tag {version} does not contain {wanted[1]} {version}")
+              return poms
+
           def seed():
-              parent = ET.parse("pom.xml").getroot().find(NS + "parent")
+              parent = parent_of("pom.xml")
+              if parent and parent[:2] in BETWEEN:
+                  if not is_release(parent[2]):
+                      return "the parent version is not a release"
+                  if target(*parent).is_file():
+                      parent = parent_of(target(*parent))
+                  else:
+                      with tempfile.TemporaryDirectory() as tmp:
+                          parent = parent_of(poms_of_tag(BETWEEN[parent[:2]], parent[2], parent, tmp)[parent])
               if parent is None:
                   return "the project has no parent"
-              group, artifact, version = (
-                  (parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version")
-              )
+              group, artifact, version = parent
               if group != "de.cuioss" or artifact not in PARENTS:
                   return "the parent is not published by cuioss-parent-pom"
-              if not re.fullmatch(r"[0-9]+([.][0-9]+)*", version):
+              if not is_release(version):
                   return "the parent version is not a release"
-              if target(group, artifact, version).is_file():
+              if target(*parent).is_file():
                   return f"{artifact} {version} is cached"
               with tempfile.TemporaryDirectory() as tmp:
-                  for command in (
-                      ["git", "init", "-q", tmp],
-                      ["git", "-C", tmp, "fetch", "-q", "--depth", "1", SOURCE, f"refs/tags/{version}"],
-                      ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
-                  ):
-                      subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
-                  poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
-                  if (group, artifact, version) not in poms:
-                      raise ValueError(f"tag {version} does not contain {artifact} {version}")
                   added = 0
-                  for (pom_group, pom_artifact, pom_version), pom in poms.items():
+                  for (pom_group, pom_artifact, pom_version), pom in poms_of_tag(SOURCE, version, parent, tmp).items():
                       destination = target(pom_group, pom_artifact, pom_version)
                       if pom_group == group and pom_version == version and not destination.exists():
                           destination.parent.mkdir(parents=True, exist_ok=True)
@@ -825,6 +848,7 @@ jobs:
       # repository cannot help on that day: it picks up new releases only once a night. 21 of the
       # 24 refusals after the 2.1.0 and 2.2.0 releases (2026-12-22) were this one file. The tag
       # holds the same bytes as Central, so the POMs are put into ~/.m2 from there, without a token.
+      # A project below pm-mcp-parent, which inherits from one of ours, is served the same way.
       # Nothing happens when the parent is cached, is a SNAPSHOT or is not one of ours. The step
       # NEVER fails a build: without the tag Maven asks Central, as before. The version comes from
       # the checked out pom.xml, which a pull request controls, hence the strict pattern.
@@ -842,6 +866,8 @@ jobs:
 
           SOURCE = "https://github.com/cuioss/cuioss-parent-pom"
           PARENTS = {"cui-parent-pom", "cui-java-bom", "cui-java-parent", "cui-quarkus-parent"}
+          # A parent that inherits from one of ours: its own tag tells the version of ours.
+          BETWEEN = {("de.planmarshall", "pm-mcp-parent"): "https://github.com/plan-marshall/pm-mcp-parent"}
           NS = "{http://maven.apache.org/POM/4.0.0}"
           repository = Path.home() / ".m2" / "repository"
 
@@ -856,31 +882,51 @@ jobs:
           def target(group, artifact, version):
               return repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
 
+          def parent_of(pom):
+              """(groupId, artifactId, version) of the parent a POM names, or None."""
+              parent = ET.parse(pom).getroot().find(NS + "parent")
+              if parent is None:
+                  return None
+              return tuple((parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version"))
+
+          def is_release(version):
+              return re.fullmatch(r"[0-9]+([.][0-9]+)*", version)
+
+          def poms_of_tag(source, version, wanted, tmp):
+              """{coordinates: file} of every POM of the tag, which has to contain the wanted one."""
+              for command in (
+                  ["git", "init", "-q", tmp],
+                  ["git", "-C", tmp, "fetch", "-q", "--depth", "1", source, f"refs/tags/{version}"],
+                  ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
+              ):
+                  subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
+              poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
+              if wanted not in poms:
+                  raise ValueError(f"tag {version} does not contain {wanted[1]} {version}")
+              return poms
+
           def seed():
-              parent = ET.parse("pom.xml").getroot().find(NS + "parent")
+              parent = parent_of("pom.xml")
+              if parent and parent[:2] in BETWEEN:
+                  if not is_release(parent[2]):
+                      return "the parent version is not a release"
+                  if target(*parent).is_file():
+                      parent = parent_of(target(*parent))
+                  else:
+                      with tempfile.TemporaryDirectory() as tmp:
+                          parent = parent_of(poms_of_tag(BETWEEN[parent[:2]], parent[2], parent, tmp)[parent])
               if parent is None:
                   return "the project has no parent"
-              group, artifact, version = (
-                  (parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version")
-              )
+              group, artifact, version = parent
               if group != "de.cuioss" or artifact not in PARENTS:
                   return "the parent is not published by cuioss-parent-pom"
-              if not re.fullmatch(r"[0-9]+([.][0-9]+)*", version):
+              if not is_release(version):
                   return "the parent version is not a release"
-              if target(group, artifact, version).is_file():
+              if target(*parent).is_file():
                   return f"{artifact} {version} is cached"
               with tempfile.TemporaryDirectory() as tmp:
-                  for command in (
-                      ["git", "init", "-q", tmp],
-                      ["git", "-C", tmp, "fetch", "-q", "--depth", "1", SOURCE, f"refs/tags/{version}"],
-                      ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
-                  ):
-                      subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
-                  poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
-                  if (group, artifact, version) not in poms:
-                      raise ValueError(f"tag {version} does not contain {artifact} {version}")
                   added = 0
-                  for (pom_group, pom_artifact, pom_version), pom in poms.items():
+                  for (pom_group, pom_artifact, pom_version), pom in poms_of_tag(SOURCE, version, parent, tmp).items():
                       destination = target(pom_group, pom_artifact, pom_version)
                       if pom_group == group and pom_version == version and not destination.exists():
                           destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1062,6 +1108,7 @@ jobs:
       # repository cannot help on that day: it picks up new releases only once a night. 21 of the
       # 24 refusals after the 2.1.0 and 2.2.0 releases (2026-12-22) were this one file. The tag
       # holds the same bytes as Central, so the POMs are put into ~/.m2 from there, without a token.
+      # A project below pm-mcp-parent, which inherits from one of ours, is served the same way.
       # Nothing happens when the parent is cached, is a SNAPSHOT or is not one of ours. The step
       # NEVER fails a build: without the tag Maven asks Central, as before. The version comes from
       # the checked out pom.xml, which a pull request controls, hence the strict pattern.
@@ -1079,6 +1126,8 @@ jobs:
 
           SOURCE = "https://github.com/cuioss/cuioss-parent-pom"
           PARENTS = {"cui-parent-pom", "cui-java-bom", "cui-java-parent", "cui-quarkus-parent"}
+          # A parent that inherits from one of ours: its own tag tells the version of ours.
+          BETWEEN = {("de.planmarshall", "pm-mcp-parent"): "https://github.com/plan-marshall/pm-mcp-parent"}
           NS = "{http://maven.apache.org/POM/4.0.0}"
           repository = Path.home() / ".m2" / "repository"
 
@@ -1093,31 +1142,51 @@ jobs:
           def target(group, artifact, version):
               return repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
 
+          def parent_of(pom):
+              """(groupId, artifactId, version) of the parent a POM names, or None."""
+              parent = ET.parse(pom).getroot().find(NS + "parent")
+              if parent is None:
+                  return None
+              return tuple((parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version"))
+
+          def is_release(version):
+              return re.fullmatch(r"[0-9]+([.][0-9]+)*", version)
+
+          def poms_of_tag(source, version, wanted, tmp):
+              """{coordinates: file} of every POM of the tag, which has to contain the wanted one."""
+              for command in (
+                  ["git", "init", "-q", tmp],
+                  ["git", "-C", tmp, "fetch", "-q", "--depth", "1", source, f"refs/tags/{version}"],
+                  ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
+              ):
+                  subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
+              poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
+              if wanted not in poms:
+                  raise ValueError(f"tag {version} does not contain {wanted[1]} {version}")
+              return poms
+
           def seed():
-              parent = ET.parse("pom.xml").getroot().find(NS + "parent")
+              parent = parent_of("pom.xml")
+              if parent and parent[:2] in BETWEEN:
+                  if not is_release(parent[2]):
+                      return "the parent version is not a release"
+                  if target(*parent).is_file():
+                      parent = parent_of(target(*parent))
+                  else:
+                      with tempfile.TemporaryDirectory() as tmp:
+                          parent = parent_of(poms_of_tag(BETWEEN[parent[:2]], parent[2], parent, tmp)[parent])
               if parent is None:
                   return "the project has no parent"
-              group, artifact, version = (
-                  (parent.findtext(NS + name) or "").strip() for name in ("groupId", "artifactId", "version")
-              )
+              group, artifact, version = parent
               if group != "de.cuioss" or artifact not in PARENTS:
                   return "the parent is not published by cuioss-parent-pom"
-              if not re.fullmatch(r"[0-9]+([.][0-9]+)*", version):
+              if not is_release(version):
                   return "the parent version is not a release"
-              if target(group, artifact, version).is_file():
+              if target(*parent).is_file():
                   return f"{artifact} {version} is cached"
               with tempfile.TemporaryDirectory() as tmp:
-                  for command in (
-                      ["git", "init", "-q", tmp],
-                      ["git", "-C", tmp, "fetch", "-q", "--depth", "1", SOURCE, f"refs/tags/{version}"],
-                      ["git", "-C", tmp, "checkout", "-q", "FETCH_HEAD"],
-                  ):
-                      subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
-                  poms = {coordinates(pom): pom for pom in Path(tmp).rglob("pom.xml")}
-                  if (group, artifact, version) not in poms:
-                      raise ValueError(f"tag {version} does not contain {artifact} {version}")
                   added = 0
-                  for (pom_group, pom_artifact, pom_version), pom in poms.items():
+                  for (pom_group, pom_artifact, pom_version), pom in poms_of_tag(SOURCE, version, parent, tmp).items():
                       destination = target(pom_group, pom_artifact, pom_version)
                       if pom_group == group and pom_version == version and not destination.exists():
                           destination.parent.mkdir(parents=True, exist_ok=True)

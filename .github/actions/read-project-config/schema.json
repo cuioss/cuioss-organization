@@ -359,7 +359,7 @@
     },
     "consumers": {
       "type": "array",
-      "description": "List of consumer repos. Format: '[owner/]repo-name[:hint]'. A bare repo-name is a cuioss repository; prefix 'owner/' for a consumer in another organisation. The hint is the parent artifactId (scope=parent, optional) or the version property (scope=dependency, required).",
+      "description": "List of consumer repos. Format: '[owner/]repo-name[:hint]'. A bare repo-name is a cuioss repository; prefix 'owner/' for a consumer in another organisation. The hint is the parent artifactId (scope=parent, optional) or the version property (scope=dependency, required; scope=parent, starting with 'version.', for a consumer that imports the BOMs instead of inheriting).",
       "items": {
         "type": "string",
         "pattern": "^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?/)?(?!\\.{1,2}(:|$))[a-zA-Z0-9._][a-zA-Z0-9._-]*(:[a-zA-Z0-9_.-]+)?$"

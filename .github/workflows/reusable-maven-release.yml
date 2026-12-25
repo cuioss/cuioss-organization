@@ -584,6 +584,9 @@ jobs:
             #   scope=parent     -> the parent artifactId this consumer inherits,
             #                       for one on a different parent of the same reactor
             #                       (e.g. cui-quarkus-parent rather than cui-java-parent).
+            #                       A hint that starts with `version.` is a property here
+            #                       too: that consumer has a parent of its own and imports
+            #                       the BOMs of the reactor (e.g. version.cui.parent).
             # Without the parent form the matcher, which is an exact artifactId match,
             # silently skips such a consumer on every release and reports it as
             # "no changes needed" rather than as a miss.
@@ -591,7 +594,7 @@ jobs:
 
             EXTRA_ARGS=()
             if [ -n "$HINT" ]; then
-              if [ "$SCOPE" = "parent" ]; then
+              if [ "$SCOPE" = "parent" ] && [[ "$HINT" != version.* ]]; then
                 echo "::group::Propagating to $OWNER/$REPO (parent: $HINT)"
                 EXTRA_ARGS=(--parent-artifact-id "$HINT")
               else

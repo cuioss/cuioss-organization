@@ -22,6 +22,7 @@ WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
 STEP_NAME = "Take the cuioss parent POMs from their Git tag"
 PRIME_STEP = "Prime the Maven wrapper (retry a refused download)"
 SOURCE = "https://github.com/cuioss/cuioss-parent-pom"
+BETWEEN = "https://github.com/plan-marshall/pm-mcp-parent"
 XMLNS = 'xmlns="http://maven.apache.org/POM/4.0.0"'
 
 ROOT_POM = f"<project {XMLNS}><groupId>de.cuioss</groupId><artifactId>cui-parent-pom</artifactId><version>9.1.0</version></project>"
@@ -29,6 +30,13 @@ CHILD_POM = (
     f"<project {XMLNS}><parent><groupId>de.cuioss</groupId><artifactId>cui-parent-pom</artifactId>"
     "<version>9.1.0</version></parent><artifactId>cui-java-parent</artifactId></project>"
 )
+
+BETWEEN_POM = (
+    f"<project {XMLNS}><parent><groupId>de.cuioss</groupId><artifactId>cui-java-parent</artifactId>"
+    "<version>9.1.0</version></parent><groupId>de.planmarshall</groupId><artifactId>pm-mcp-parent</artifactId>"
+    "<version>0.1.4</version></project>"
+)
+PM_CHILD = {"group": "de.planmarshall", "artifact": "pm-mcp-parent"}
 
 
 def _jobs():
@@ -67,10 +75,24 @@ def source(tmp_path):
 
 
 @pytest.fixture
-def run(tmp_path, source):
+def between(tmp_path):
+    """A stand-in for pm-mcp-parent: tag 0.1.4 inherits from cui-java-parent 9.1.0, 0.1.5 is on the same content."""
+    repo = tmp_path / "between"
+    repo.mkdir()
+    (repo / "pom.xml").write_text(BETWEEN_POM)
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "release")
+    _git(repo, "tag", "0.1.4")
+    _git(repo, "tag", "0.1.5")
+    return repo
+
+
+@pytest.fixture
+def run(tmp_path, source, between):
     """Execute the step for a project with the given parent; returns (result, local repository)."""
 
-    def _execute(artifact="cui-java-parent", version="9.1.0", group="de.cuioss", origin=source, pom=None):
+    def _execute(artifact="cui-java-parent", version="9.1.0", group="de.cuioss", origin=source, pom=None, via=between):
         project, home = tmp_path / "project", tmp_path / "home"
         project.mkdir(exist_ok=True)
         home.mkdir(exist_ok=True)
@@ -80,9 +102,9 @@ def run(tmp_path, source):
             f"<version>{version}</version></parent><artifactId>app</artifactId></project>"
         )
         script = _run_of(JOBS[0][2], STEP_NAME)
-        assert script.count(SOURCE) == 1
+        assert script.count(SOURCE) == script.count(BETWEEN) == 1
         result = subprocess.run(
-            ["bash", "-e", "-c", script.replace(SOURCE, str(origin))],
+            ["bash", "-e", "-c", script.replace(SOURCE, str(origin)).replace(BETWEEN, str(via))],
             cwd=project,
             env={**os.environ, "HOME": str(home)},
             capture_output=True,
@@ -157,6 +179,43 @@ def test_a_missing_or_wrong_tag_warns_and_never_fails(run, version):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("::warning::") and len(result.stdout.strip().splitlines()) == 1
+    assert not repository.exists()
+
+
+def test_a_project_below_pm_mcp_parent_gets_the_cuioss_poms(run, tmp_path):
+    result, repository = run(version="0.1.4", **PM_CHILD)
+
+    assert result.returncode == 0, result.stderr
+    assert "took 2 POMs of cuioss-parent-pom 9.1.0" in result.stdout
+    assert (repository / "de" / "cuioss" / "cui-java-parent" / "9.1.0" / "cui-java-parent-9.1.0.pom").is_file()
+    assert not (repository / "de" / "planmarshall").exists(), "its registry serves pm-mcp-parent itself"
+
+
+def test_a_cached_pm_mcp_parent_is_read_instead_of_its_tag(run, tmp_path):
+    cached = tmp_path / "home" / ".m2" / "repository" / "de" / "planmarshall" / "pm-mcp-parent" / "0.1.4"
+    cached.mkdir(parents=True)
+    (cached / "pm-mcp-parent-0.1.4.pom").write_text(BETWEEN_POM)
+    result, _ = run(version="0.1.4", via=tmp_path / "unreachable", **PM_CHILD)
+
+    assert result.returncode == 0, result.stderr
+    assert "took 2 POMs of cuioss-parent-pom 9.1.0" in result.stdout
+
+
+@pytest.mark.parametrize("version", ["0.9.9", "0.1.5"], ids=["no-such-tag", "tag-of-another-version"])
+def test_a_missing_or_wrong_tag_of_pm_mcp_parent_warns_and_never_fails(run, version):
+    result, repository = run(version=version, **PM_CHILD)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("::warning::") and len(result.stdout.strip().splitlines()) == 1
+    assert not repository.exists()
+
+
+@pytest.mark.parametrize("version", ["0.1-SNAPSHOT", "--upload-pack=touch pwned", "../../heads/main"])
+def test_the_version_of_pm_mcp_parent_is_checked_before_git_is_asked(run, tmp_path, version):
+    result, repository = run(version=version, via=tmp_path / "unreachable", **PM_CHILD)
+
+    assert result.returncode == 0, result.stderr
+    assert "::warning::" not in result.stdout, "git must not even be asked"
     assert not repository.exists()
 
 

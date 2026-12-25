@@ -307,6 +307,91 @@ class TestParentArtifactOverride:
         assert "--parent-artifact-id" in result.stdout
 
 
+BOM_IMPORTER_POM = """\
+<project>
+    <parent>
+        <groupId>org.apache.nifi</groupId>
+        <artifactId>nifi-extension-bundles</artifactId>
+        <version>2.13.0</version>
+    </parent>
+    <properties>
+        <version.cui.parent>2.1.0</version.cui.parent>
+    </properties>
+</project>
+"""
+
+
+class TestBomImporterInTheParentScope:
+    """A consumer with a parent of its own that only imports the BOMs of the released reactor.
+
+    nifi-extensions inherits from org.apache.nifi, so no parent hint can reach it. Its version
+    of the cuioss BOMs is a property, which a parent release has to update instead.
+    """
+
+    @staticmethod
+    def _propagate(pom, new_version="2.2.0", version_property="version.cui.parent"):
+        """Run a parent propagation without GitHub; return the result, the PR arguments and the final POM."""
+        from subprocess import CompletedProcess
+        from unittest.mock import patch
+
+        mod = _load_module()
+        seen = {}
+
+        def clone(full_repo, target_dir):
+            target_dir.mkdir(parents=True)
+            seen["file"] = target_dir / "pom.xml"
+            seen["file"].write_text(pom, encoding="utf-8")
+            return CompletedProcess([], 0, "", "")
+
+        def create(full_repo, repo_dir, branch, title, body, auto_merge_config):
+            seen.update(branch=branch, title=title, body=body, pom=seen["file"].read_text(encoding="utf-8"))
+            return mod.make_result("pr_created", pr_url="https://github.com/cuioss/nifi-extensions/pull/1")
+
+        def git(args, cwd, check=True):
+            changed = seen["file"].read_text(encoding="utf-8") != pom
+            return CompletedProcess(args, int(changed) if args[:1] == ["diff"] else 0, "", "")
+
+        with (
+            patch.object(mod, "clone_consumer_repo", clone),
+            patch.object(mod, "create_pr_and_auto_merge", create),
+            patch.object(mod, "close_stale_prs", lambda *args, **kwargs: []),
+            patch.object(mod, "run_git", git),
+            patch.object(mod, "configure_git_author", lambda repo_dir: None),
+        ):
+            result = mod.update_consumer_dependency(
+                "cuioss",
+                "nifi-extensions",
+                "de.cuioss",
+                "cui-java-parent",
+                new_version,
+                "parent",
+                version_property=version_property,
+            )
+        return result, seen
+
+    def test_the_property_is_updated_and_the_foreign_parent_kept(self):
+        result, seen = self._propagate(BOM_IMPORTER_POM)
+        assert result["status"] == "pr_created"
+        assert seen["pom"] == BOM_IMPORTER_POM.replace("2.1.0", "2.2.0")
+
+    def test_the_pull_request_names_the_property(self):
+        _, seen = self._propagate(BOM_IMPORTER_POM)
+        assert seen["branch"] == "chore/update-version.cui.parent-2.2.0"
+        assert seen["title"] == "chore: update version.cui.parent from 2.1.0 to 2.2.0"
+        assert seen["body"].startswith("Updates `version.cui.parent` from `2.1.0` to `2.2.0`")
+
+    def test_a_current_consumer_gets_no_pull_request(self):
+        result, seen = self._propagate(BOM_IMPORTER_POM, new_version="2.1.0")
+        assert result["status"] == "no_changes"
+        assert "pom" not in seen
+
+    def test_an_undefined_property_is_an_error_and_not_no_changes(self):
+        result, seen = self._propagate(BOM_IMPORTER_POM, version_property="version.no.such")
+        assert result["status"] == "error"
+        assert "version.no.such" in result["error"]
+        assert "pom" not in seen
+
+
 class TestBranchNaming:
     """Test branch name generation."""
 

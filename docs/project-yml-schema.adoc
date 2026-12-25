@@ -336,6 +336,16 @@ dependency-propagation:
 
 WARNING: The parent matcher is an *exact* artifactId match. Without the suffix, a release propagating `cui-java-parent` silently skips every consumer on a different parent and reports it as `no changes needed` rather than as a miss — so the drift is invisible in the run summary. This left `cui-reference-documentation` two releases behind before it was noticed.
 
+A consumer may also have a parent of its own and only *import* the BOMs of the reactor, with a property as their version. Name that property as the hint. It has to start with `version.`, which tells it apart from a parent artifactId, and it is updated instead of the `<parent>`:
+
+[source,yaml]
+----
+consumers:
+  - nifi-extensions:version.cui.parent  # its parent is org.apache.nifi:nifi-extension-bundles
+----
+
+In both scopes, a property that no `pom.xml` of the consumer defines is reported as an error in the run summary.
+
 For `scope: dependency`, each consumer entry **must** include a `:property-name` suffix that names the Maven property to update:
 
 [source,yaml]
