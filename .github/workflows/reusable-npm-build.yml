@@ -200,9 +200,16 @@ jobs:
       - name: Test with coverage
         run: npm test
 
-      - name: Extract Sonar organization from project key
+      # The key of the SonarCloud organization can differ from the prefix of the project key
+      # (cuioss is `cuioss-github` there), so sonar.organization in sonar-project.properties wins.
+      - name: Determine Sonar organization
         id: sonar-org
-        run: echo "organization=${PROJECT_KEY%%_*}" >> "$GITHUB_OUTPUT"
+        run: |
+          organization=""
+          if [[ -f sonar-project.properties ]]; then
+            organization="$(sed -nE 's/^[[:space:]]*sonar\.organization[[:space:]]*[=:][[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*$/\1/p' sonar-project.properties | tail -n 1)"
+          fi
+          echo "organization=${organization:-${PROJECT_KEY%%_*}}" >> "$GITHUB_OUTPUT"
         env:
           PROJECT_KEY: ${{ needs.config.outputs.sonar-project-key }}
 
