@@ -226,12 +226,14 @@ def make_result(
 def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[dict]:
     """Find open PRs whose head branch starts with the given prefix.
 
+    A PR from a fork is left out. Anyone can open one, from a branch of any name.
+
     Args:
         full_repo: Full repo name (e.g. "cuioss/cui-java-tools")
         branch_prefix: Branch name prefix to match (e.g. "chore/update-org-workflows-")
 
     Returns:
-        List of dicts with number, url, headRefName fields.
+        List of dicts with number, url, headRefName, isCrossRepository fields.
     """
     result = run_gh(
         [
@@ -242,7 +244,7 @@ def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[d
             "--state",
             "open",
             "--json",
-            "number,url,headRefName",
+            "number,url,headRefName,isCrossRepository",
             "--limit",
             "50",
         ],
@@ -257,7 +259,9 @@ def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[d
     except json.JSONDecodeError:
         return []
 
-    return [pr for pr in prs if pr.get("headRefName", "").startswith(branch_prefix)]
+    return [
+        pr for pr in prs if pr.get("isCrossRepository") is False and pr.get("headRefName", "").startswith(branch_prefix)
+    ]
 
 
 def close_stale_prs(

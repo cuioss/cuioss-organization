@@ -1041,8 +1041,8 @@ release then, and with it the only copy of the commits that belong to a publishe
 ones do not match what is published, and Central refuses them. The way out is to release the next
 version. Repeating `build-release` on its own fails the same way, but GitHub keeps the old commits then.
 
-**The site is deployed last**, on the website all repositories share. If another one publishes there at the
-same moment, the step fails instead of overwriting it. "Re-run failed jobs" repeats it.
+**All repositories share one website.** If another one publishes there at the same moment, the step that
+deploys the site fails instead of overwriting it. "Re-run failed jobs" repeats it.
 
 **A push that is refused with `GH013`** means that a ruleset of the branch does not let the release App
 bypass it. The trial push cannot find that, because GitHub applies rulesets to real pushes only, so the

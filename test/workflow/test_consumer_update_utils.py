@@ -120,20 +120,33 @@ class TestFindOpenPrsByBranchPrefix:
                 "number": 1,
                 "url": "https://github.com/org/repo/pull/1",
                 "headRefName": "chore/update-org-workflows-v0.3.10",
+                "isCrossRepository": False,
             },
             {
                 "number": 2,
                 "url": "https://github.com/org/repo/pull/2",
                 "headRefName": "chore/update-org-workflows-v0.3.11",
+                "isCrossRepository": False,
             },
-            {"number": 3, "url": "https://github.com/org/repo/pull/3", "headRefName": "feature/something-else"},
+            {
+                "number": 3,
+                "url": "https://github.com/org/repo/pull/3",
+                "headRefName": "feature/something-else",
+                "isCrossRepository": False,
+            },
+            {
+                "number": 4,
+                "url": "https://github.com/org/repo/pull/4",
+                "headRefName": "chore/update-org-workflows-v99",
+                "isCrossRepository": True,
+            },
         ]
         mock_gh.return_value = MagicMock(returncode=0, stdout=json.dumps(prs))
 
         result = utils.find_open_prs_by_branch_prefix("cuioss/test-repo", "chore/update-org-workflows-")
-        assert len(result) == 2
-        assert result[0]["number"] == 1
-        assert result[1]["number"] == 2
+        assert [pr["number"] for pr in result] == [1, 2]
+        requested = mock_gh.call_args.args[0]
+        assert set(requested[requested.index("--json") + 1].split(",")) == set(prs[0])
 
     @patch("consumer_update_utils.run_gh")
     def test_returns_empty_on_error(self, mock_gh):
@@ -150,7 +163,12 @@ class TestFindOpenPrsByBranchPrefix:
     @patch("consumer_update_utils.run_gh")
     def test_no_matching_prs(self, mock_gh):
         prs = [
-            {"number": 3, "url": "https://github.com/org/repo/pull/3", "headRefName": "feature/something"},
+            {
+                "number": 3,
+                "url": "https://github.com/org/repo/pull/3",
+                "headRefName": "feature/something",
+                "isCrossRepository": False,
+            },
         ]
         mock_gh.return_value = MagicMock(returncode=0, stdout=json.dumps(prs))
         result = utils.find_open_prs_by_branch_prefix("cuioss/test-repo", "chore/update-")

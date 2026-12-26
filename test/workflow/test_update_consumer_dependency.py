@@ -400,14 +400,14 @@ class TestNeverBackToAnOlderVersion:
     """A release can be propagated late, repeated, or come from a maintenance branch."""
 
     @staticmethod
-    def _propagate(monkeypatch, current, updates=(), opened_meanwhile=()):
+    def _propagate(monkeypatch, current, updates=(), opened_meanwhile=(), from_forks=()):
         """Propagate 2.2.0 to a consumer; return the status, the new branch and the versions of the closed PRs."""
         from subprocess import CompletedProcess
 
         import consumer_update_utils
 
         mod = _load_module()
-        prs, seen = list(updates), {"branch": None, "closed": []}
+        prs, seen = [*updates, *from_forks], {"branch": None, "closed": []}
 
         def gh(args, check=True, cwd=None):
             if args[:2] == ["pr", "list"]:
@@ -416,6 +416,7 @@ class TestNeverBackToAnOlderVersion:
                         "number": number,
                         "url": f"https://github.com/pull/{number}",
                         "headRefName": f"chore/update-{name}",
+                        "isCrossRepository": name in from_forks,
                     }
                     for number, name in enumerate(prs)
                 ]
@@ -468,6 +469,14 @@ class TestNeverBackToAnOlderVersion:
         updates = ["cui-java-parent-2.1.9"]
 
         status, _, closed = self._propagate(monkeypatch, "2.1.0", updates, opened_meanwhile=["cui-java-parent-2.10.0"])
+
+        assert (status, closed) == ("pr_created", updates)
+
+    def test_nobody_can_block_the_updates_from_a_fork(self, monkeypatch):
+        """The branch of a fork can have any name."""
+        updates, forks = ["cui-java-parent-2.1.9"], ["cui-java-parent-99", "cui-java-parent-2.1.8"]
+
+        status, _, closed = self._propagate(monkeypatch, "2.1.0", updates, from_forks=forks)
 
         assert (status, closed) == ("pr_created", updates)
 
