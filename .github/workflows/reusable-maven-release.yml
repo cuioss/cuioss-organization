@@ -202,7 +202,7 @@ jobs:
         run: |
           if [ -n "$MAVEN_GITHUB_TOKEN" ]; then export GITHUB_TOKEN="$MAVEN_GITHUB_TOKEN"; fi
           unset MAVEN_GITHUB_TOKEN
-          git checkout -b release
+          git checkout -b staged-release
           ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} release:clean release:prepare \
             -DreleaseVersion=${{ steps.config.outputs.current-version }} \
             -DdevelopmentVersion=${{ steps.config.outputs.next-version }} \
@@ -228,7 +228,7 @@ jobs:
       - name: Maven release ${{ steps.config.outputs.current-version }} (prepare only, published from the tag)
         if: ${{ steps.config.outputs.deploy-target == 'github-packages' }}
         run: |
-          git checkout -b release
+          git checkout -b staged-release
           ./mvnw -B --no-transfer-progress ${{ steps.config.outputs.maven-profiles-release != '' && format('-P{0}', steps.config.outputs.maven-profiles-release) || '' }} release:clean release:prepare \
             -DreleaseVersion=${{ steps.config.outputs.current-version }} \
             -DdevelopmentVersion=${{ steps.config.outputs.next-version }} \
@@ -246,7 +246,7 @@ jobs:
       - name: Collect what the release job takes over
         run: |
           mkdir "$RUNNER_TEMP/handover"
-          git bundle create "$RUNNER_TEMP/handover/commits.bundle" release "^$GITHUB_SHA"
+          git bundle create "$RUNNER_TEMP/handover/commits.bundle" staged-release "^$GITHUB_SHA"
           if [ "$DEPLOY_TARGET" != "github-packages" ]; then
             unzip -q target/checkout/target/central-publishing/central-bundle.zip -d "$RUNNER_TEMP/handover/repository"
           fi
@@ -257,9 +257,9 @@ jobs:
           DEPLOY_TARGET: ${{ steps.config.outputs.deploy-target }}
           DEPLOY_SITE: ${{ steps.config.outputs.deploy-site == 'true' }}
 
-      # `overwrite` is for a re-run of the whole workflow, which builds anew. A re-run of the
-      # release job alone finds the artifact of the first attempt: it is kept for the 30 days in
-      # which GitHub allows a re-run.
+      # "Re-run failed jobs" finds this artifact again, for the 30 days in which GitHub allows it.
+      # But when this job itself is re-run, as by "Re-run all jobs", GitHub deletes the artifact, and
+      # with it the only copy of the commits that belong to a version that may be published already.
       - name: Hand the staged release over to the release job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -267,7 +267,6 @@ jobs:
           path: ${{ runner.temp }}/handover
           include-hidden-files: true
           if-no-files-found: error
-          overwrite: true
           retention-days: 30
 
   # Checks, signs, publishes and pushes what build-release staged. This job holds the keys: no
@@ -277,7 +276,7 @@ jobs:
   # The first irrevocable step is the publication. Before it, the commits are verified and the
   # push is tried out. That finds a conflict and a missing permission, but not a ruleset that the
   # release App may not bypass. All steps can be repeated, so after a failure "Re-run failed
-  # jobs" finishes the release.
+  # jobs" finishes the release. "Re-run all jobs" does not, see the upload above.
   release:
     needs: [guard, build-release]
     if: needs.guard.outputs.proceed == 'true'
@@ -387,6 +386,9 @@ jobs:
         env:
           VERSION: ${{ steps.config.outputs.current-version }}
 
+      # All repositories publish on the same website. `force` is on by default and would discard
+      # what another one has pushed since the action fetched the website. Without it the step
+      # fails in that case, and a re-run repairs it.
       - name: Deploy Maven Site
         if: ${{ steps.config.outputs.deploy-site == 'true' }}
         uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
@@ -403,6 +405,7 @@ jobs:
             /benchmarks/***
             /*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]/***
           branch: main
+          force: false
           token: ${{ steps.release-token.outputs.token }}
 
       - name: Create GitHub Release

@@ -9,8 +9,9 @@ what the maven-release-plugin does to a repository and nothing else.
 * There are two commits on top of the released one, "prepare release" and "prepare for next
   development iteration", with the messages and the author the plugin gives them.
 * They change nothing but the POMs of the reactor, and in those nothing but the project's
-  version, the SCM tag, the output timestamp and properties that hold the project's version or
-  its last release. Everything else has to stay as it is, comments and white space included.
+  version, the SCM tag, the output timestamp, properties that hold the project's version, and a
+  property the POM itself has the release set. Everything else has to stay as it is, comments
+  and white space included.
 
 The tag is created here and not handed over.
 
@@ -26,21 +27,21 @@ Usage:
 """
 
 import argparse
-import io
 import re
 import stat
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ET
-from collections.abc import Iterator
 from pathlib import Path
+from xml.parsers import expat
 
-from maven_pom import PomError, git, parse_pom, reactor_modules
+from maven_pom import PomError, annotation, git, parse_pom, reactor_modules
 
 # The build commits on this branch and bundles it into this file.
-BUILD_BRANCH = "release"
+BUILD_BRANCH = "staged-release"
 BUNDLE = "commits.bundle"
+# Git would also fetch from a directory, or from the one a file names, and obey the configuration there.
+BUNDLE_SIGNATURES = (b"# v2 git bundle\n", b"# v3 git bundle\n")
 # The verified head of the release, for `push` to find.
 VERIFIED_HEAD = "refs/release/head"
 
@@ -50,6 +51,8 @@ GAP = re.compile(r"\s{2,}", re.ASCII)
 
 PROPERTY = re.compile(r"project/(?:profiles/profile/)?properties/(?P<name>[^/]+)")
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z|\d+")
+# cuioss-parent-pom has the release record its version in a property.
+RECORDED = re.compile(r"\bversions:set-property\s+-Dproperty=([\w.-]+)")
 
 PUSH_PAUSES = (2, 5, 10, 20)
 
@@ -62,40 +65,54 @@ class ReleaseError(Exception):
 
 
 def require_plain_files(directory: Path) -> None:
-    """Refuse links, special files and what configures Git.
+    """Refuse links, special files, what configures Git, and names that could be a workflow command.
 
-    Later steps would follow a link out of the directory, and commit the site to the website.
+    Later steps would follow a link out of the directory. They commit the site to the website, and
+    log what they do.
     """
     for path in directory.rglob("*"):
-        mode = path.lstat().st_mode
-        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)) or path.name.lower().startswith(".git"):
-            name = path.relative_to(directory).as_posix()
-            raise ReleaseError(f"the build handed over {name!r}, which is a link, a special file or one of Git")
+        mode, name = path.lstat().st_mode, path.name
+        plain = stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+        if not plain or name.lower().startswith(".git") or not name.isprintable() or "##[" in name:
+            raise ReleaseError(
+                f"the build handed over {str(path.relative_to(directory))!r} - links, special files, files of Git "
+                "and names with control characters are not published"
+            )
 
 
-def _content(pom: str, where: str) -> Iterator[tuple[str, str, str]]:
-    """Everything there is in a POM, in order. Only the formatting of the tags does not count."""
+def _content(pom: str, where: str) -> list[tuple[str, str, str]]:
+    """Everything there is in a POM, in order. Only the formatting of the tags does not count.
+
+    Like Maven, this does not know namespaces: <m:version> is not <version>, whatever m stands for.
+    """
     parse_pom(pom, where)
-    text = TAG.sub(lambda tag: GAP.sub(" ", tag[0]), pom.replace("\r\n", "\n"))
+    content: list[tuple[str, str, str]] = []
     path: list[str] = []
-    # All events first: the text of an element is complete when its end has been read.
-    for event, node in list(ET.iterparse(io.StringIO(text), ("start", "end", "comment", "pi"))):
-        if event == "start":
-            path.append(node.tag.rsplit("}", 1)[-1])
-            yield "/".join(path), "element", node.tag
-            for name, value in sorted(node.items()):
-                yield "/".join(path), f"attribute {name}", value
-            yield "/".join(path), "text", node.text or ""
-        elif event == "end":
-            path.pop()
-            yield "/".join(path), "text", node.tail or ""
-        else:
-            yield "/".join(path), "comment" if event == "comment" else "instruction", node.text or ""
+
+    def add(kind: str, value: str) -> None:
+        content.append(("/".join(path), kind, value))
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        path.append(name)
+        add("element", name)
+        for attribute, value in sorted(attributes.items()):
+            add(f"attribute {attribute}", value)
+
+    parser = expat.ParserCreate()
+    parser.buffer_text = True
+    parser.XmlDeclHandler = lambda *declaration: add("XML declaration", " ".join(map(str, declaration)))
+    parser.StartElementHandler = start
+    parser.EndElementHandler = lambda _: path.pop()
+    parser.CharacterDataHandler = lambda text: add("text", text)
+    parser.CommentHandler = lambda text: add("comment", text)
+    parser.ProcessingInstructionHandler = lambda *instruction: add("instruction", " ".join(instruction))
+    parser.Parse(TAG.sub(lambda tag: GAP.sub(" ", tag[0]), pom.replace("\r\n", "\n")), True)
+    return content
 
 
 def pom_changes(before: str, after: str, where: str) -> list[tuple[str, str, str]]:
     """The texts that differ, as (path, old, new). Any other difference is an error."""
-    old, new = (list(_content(pom, where)) for pom in (before, after))
+    old, new = (_content(pom, where) for pom in (before, after))
     if [entry[:2] for entry in old] != [entry[:2] for entry in new]:
         raise ReleaseError(f"{where}: the release changes the structure of the POM")
     changes = [(path, kind, a, b) for (path, kind, a), (_, _, b) in zip(old, new, strict=True) if a != b]
@@ -108,7 +125,7 @@ def pom_changes(before: str, after: str, where: str) -> list[tuple[str, str, str
 
 
 def _is_release_change(
-    path: str, old: str, new: str, development: str, target: str, version: str, released: set[str]
+    path: str, old: str, new: str, development: str, target: str, version: str, recorded: set[str]
 ) -> bool:
     """Whether the maven-release-plugin makes this change when it takes a POM from `development` to `target`."""
     if path == "project/scm/tag":
@@ -116,8 +133,8 @@ def _is_release_change(
     found = PROPERTY.fullmatch(path)
     if found and found["name"].endswith("outputTimestamp"):
         return bool(TIMESTAMP.fullmatch(new))
-    if found and old in released:
-        return new == version  # cuioss-parent-pom records its last release in a property
+    if found and found["name"] in recorded:
+        return new == version
     return bool(found or path.endswith("/version")) and old == development and new == target
 
 
@@ -125,7 +142,7 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
     """Accept a commit that takes the reactor of `base` to the version `target` and does nothing else."""
     modules = reactor_modules(repository, base)
     poms = {module.pom for module in modules}
-    released = set(git(repository, "tag", "--list").splitlines())
+    recorded = set(RECORDED.findall(git(repository, "show", f"{base}:pom.xml")))
     fields = git(repository, "diff-tree", "-r", "-z", base, commit).split("\0")
     for change, path in zip(fields[::2], fields[1::2], strict=False):
         old_mode, new_mode, _, _, status = change.split()
@@ -133,7 +150,7 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
             raise ReleaseError(f"commit {commit} changes {path!r}, and a release changes nothing but POMs")
         before, after = (git(repository, "show", f"{revision}:{path}") for revision in (base, commit))
         for element, old, new in pom_changes(before, after, path):
-            if not _is_release_change(element, old, new, modules[0].version, target, version, released):
+            if not _is_release_change(element, old, new, modules[0].version, target, version, recorded):
                 raise ReleaseError(f"commit {commit} changes {element} in {path} from {old!r} to {new!r}")
     actual = reactor_modules(repository, commit)[0].version
     if actual != target:
@@ -143,9 +160,12 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
 def verify(repository: Path, handover: Path, version: str, next_version: str) -> None:
     """Take over the release commits from the build's bundle and tag the release."""
     require_plain_files(handover)
+    bundle = handover.resolve() / BUNDLE
+    if not bundle.is_file() or not bundle.read_bytes().startswith(BUNDLE_SIGNATURES):
+        raise ReleaseError(f"the build handed over no Git bundle {BUNDLE}")
     base = git(repository, "rev-parse", "HEAD").strip()
     fetch = ("-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-tags")
-    git(repository, *fetch, str((handover / BUNDLE).resolve()), f"+refs/heads/{BUILD_BRANCH}:{VERIFIED_HEAD}")
+    git(repository, *fetch, str(bundle), f"+refs/heads/{BUILD_BRANCH}:{VERIFIED_HEAD}")
     head = git(repository, "rev-parse", VERIFIED_HEAD).strip()
     try:
         _verify_history(repository, base, head, version, next_version)
@@ -223,7 +243,7 @@ def push(repository: Path, branch: str, version: str, dry_run: bool) -> None:
         except PomError as e:
             if pause is None:
                 raise
-            print(f"::warning::{e}, trying again in {pause} s", file=sys.stderr)
+            print(annotation("warning", f"{e}, trying again in {pause} s"), file=sys.stderr)
             time.sleep(pause)
 
 
@@ -247,7 +267,7 @@ def main() -> int:
         else:
             push(args.repository, args.branch, args.version, args.dry_run)
     except (ReleaseError, PomError) as e:
-        print(f"::error::{e}", file=sys.stderr)
+        print(annotation("error", e), file=sys.stderr)
         return 1
     return 0
 

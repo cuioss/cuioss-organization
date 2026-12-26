@@ -644,7 +644,8 @@ above it, or by naming it in `excludeArtifacts` of the `central-publishing-maven
 only a profile adds may be missing, too. `maven.deploy.skip` has no effect on that plugin.
 
 **Test reports and npm.** `deploy-reports` takes the report over as an artifact, and publishes it only
-if its name is one the report action gives and it consists of plain files. `publish` takes over
+if its name is one the report action gives and it consists of plain files. The same goes for the site
+of a release: links, files of Git, and names with control characters are refused. `publish` takes over
 nothing: it installs no dependencies, and publishes the package as it is checked out.
 
 **What remains.** A compromised build can still put bad content into what its own repository
@@ -1013,17 +1014,27 @@ published or pushed.
 no effect.
 
 **The branch is never overwritten.** What was merged into it while the release was being built is
-merged with the release, in a commit `Merge release <version>`. If the two conflict, the release
-stops before it publishes anything. Only a conflict that arises during the publication itself has to be
-resolved by hand: the version is published then, but neither pushed nor tagged. Its commits are in
-the workflow artifact `staged-release`, as the branch `release` in `commits.bundle`.
+merged with the release, in a commit `Merge release <version>`. A module that was added at that very
+moment keeps the old version and has to be raised by hand. If the two conflict, the release stops
+before it publishes anything. A re-run would start from the same commit and does not help: start the
+release workflow by hand, on the branch as it is now. Only a conflict that arises during the
+publication itself has to be resolved by hand: the version is published then, but neither pushed nor
+tagged. Its commits are in the workflow artifact `staged-release`, as the branch `staged-release` in
+`commits.bundle`.
 
 **A failed `release` job can be repeated** with "Re-run failed jobs", for the 30 days GitHub allows it
 and the staged release is kept. What has been done is recognised and not done again. Jobs of the caller
 that wait for the release run after it. If the publication itself had gone through, wait until the version
 is available on Maven Central: before that, the artifacts are uploaded a second time, and Central refuses
-them. "Re-run all jobs" is no substitute. It makes new commits, which are refused once the version is
-tagged.
+them.
+
+CAUTION: Do not use "Re-run all jobs" once the `release` job has started. GitHub deletes the staged
+release then, and with it the only copy of the commits that belong to a published version. The new
+ones do not match what is published, and Central refuses them. The way out is to release the next
+version.
+
+**The site is deployed last**, on the website all repositories share. If another one publishes there at the
+same moment, the step fails instead of overwriting it. "Re-run failed jobs" repeats it.
 
 **A push that is refused with `GH013`** means that a ruleset of the branch does not let the release App
 bypass it. The trial push cannot find that, because GitHub applies rulesets to real pushes only, so the
@@ -1824,6 +1835,10 @@ jobs:
 The `test` job runs the tests, and `publish` publishes the package once they have succeeded. The two
 are separate because only `publish` has keys, see <<publishing_jobs>>. It installs no dependencies
 and runs no script of the package, so a package that has to be built first is not supported.
+
+`publish` then pushes the commit with the new version and the tag, both or neither, and merges what
+came into the branch in the meantime. If it fails, "Re-run failed jobs" goes on where it stopped: a
+version that is published from this commit is not published again.
 
 Both run only when the `guard` job lets them: a merged edit to `project.yml` that
 did not change `release.current-version`, or changed it to an already-tagged version, is a

@@ -1396,8 +1396,7 @@ jobs:
         env:
           MAVEN_GITHUB_TOKEN: ${{ needs.config.outputs.github-token-env == 'true' && github.token || '' }}
 
-      # `overwrite` is for a re-run of the whole workflow, which stages anew. A re-run of
-      # deploy-snapshot alone finds the artifact of the first attempt.
+      # A re-run of deploy-snapshot alone finds this artifact again.
       - name: Hand the staged snapshot over to deploy-snapshot
         if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1405,7 +1404,6 @@ jobs:
           name: staged-snapshot
           path: ${{ runner.temp }}/staged
           if-no-files-found: error
-          overwrite: true
           retention-days: 1
 
       # Saved after a failed deploy too, like the build's cache: what did arrive need not be asked

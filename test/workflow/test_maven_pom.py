@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from conftest import PROJECT_ROOT
 
 sys.path.insert(0, str(PROJECT_ROOT / "workflow-scripts"))
-from maven_pom import Module, PomError, git, parse_pom, reactor_modules
+from maven_pom import Module, PomError, annotation, git, parse_pom, reactor_modules
 
 PROJECT = '<project xmlns="http://maven.apache.org/POM/4.0.0">{}</project>'
 ROOT = PROJECT.format(
@@ -211,3 +211,8 @@ def test_refuses_bytes_that_are_not_utf_8(tmp_path):
 def test_git_failure_names_the_command_and_the_reason(repository):
     with pytest.raises(PomError, match="git show HEAD:nowhere failed: .*nowhere"):
         git(repository, "show", "HEAD:nowhere")
+
+
+def test_a_message_stays_one_command():
+    """It may quote a file name of a build, and `::add-mask::` at the start of a line would be obeyed."""
+    assert annotation("error", PomError("50 % of a\r\n::add-mask::b")) == "::error::50 %25 of a%0D%0A::add-mask::b"

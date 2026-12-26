@@ -54,6 +54,15 @@ def git(repository: Path, *args: str) -> str:
         raise PomError(f"{command} printed something other than UTF-8") from e
 
 
+def annotation(level: str, message: object) -> str:
+    """The workflow command that shows a message on the run.
+
+    A message may quote what a build handed over. Escaped, it cannot end its line and start
+    another command.
+    """
+    return f"::{level}::" + str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def parse_pom(text: str, where: str) -> ET.Element:
     """Parse a POM, and refuse one that Maven could read differently than this function.
 

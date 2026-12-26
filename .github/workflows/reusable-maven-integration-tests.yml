@@ -657,13 +657,17 @@ jobs:
           path: ${{ runner.temp }}/reports/${{ needs.test.outputs.report-dirname }}
 
       # A link would let the steps below read or write outside of the report, and a nested
-      # repository would bring a Git configuration of its own.
+      # repository would bring a Git configuration of its own. The names are logged further down,
+      # where a line feed or `##[` would make a workflow command of them. In the C locale a name
+      # that is not valid UTF-8 is examined, too.
       - name: Check that the report consists of plain files
         env:
           REPORT_DIR: ${{ runner.temp }}/reports/${{ needs.test.outputs.report-dirname }}
         run: |
-          if [ -n "$(find "$REPORT_DIR" \( ! -type f ! -type d -o -name '.git*' \) -print -quit)" ]; then
-            echo "::error::The report contains links or Git files and is not published"
+          found="$(LC_ALL=C find "$REPORT_DIR" \( ! -type f ! -type d -o -name '.git*' \
+            -o -name '*[[:cntrl:]]*' -o -name '*##[[]*' \) -print -quit)"
+          if [ -n "$found" ]; then
+            echo "::error::The report contains links, Git files or names with control characters, and is not published"
             exit 1
           fi
 

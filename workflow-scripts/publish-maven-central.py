@@ -57,7 +57,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
-from maven_pom import Module, PomError, reactor_modules
+from maven_pom import Module, PomError, annotation, reactor_modules
 
 SNAPSHOT_REPOSITORY = "https://central.sonatype.com/repository/maven-snapshots"
 PUBLISHER_API = "https://central.sonatype.com/api/v1/publisher"
@@ -201,7 +201,7 @@ def request(
             if pause is None or not repeatable:
                 raise
             failure = str(e)
-        print(f"::warning::{method} {url}: {failure}, trying again in {pause} s")
+        print(annotation("warning", f"{method} {url}: {failure}, trying again in {pause} s"))
         time.sleep(pause)
     raise AssertionError("unreachable")
 
@@ -349,7 +349,7 @@ def _wait_until_valid(deployment: str, credentials: dict[str, str]) -> None:
             status = json.loads(request("POST", f"{PUBLISHER_API}/status?id={deployment}", credentials))
         except (OSError, http.client.HTTPException, ValueError) as e:
             # The bundle is with Central, so giving up on it now would leave a release half done.
-            print(f"::warning::could not read the status of deployment {deployment}: {e}")
+            print(annotation("warning", f"could not read the status of deployment {deployment}: {e}"))
             continue
         state = status.get("deploymentState")
         if state in ("VALIDATED", "PUBLISHING", "PUBLISHED"):
@@ -474,10 +474,10 @@ def main() -> int:
     try:
         args.run(args)
     except urllib.error.HTTPError as e:
-        print(f"::error::{e.url} answered HTTP {e.code} {e.reason}", file=sys.stderr)
+        print(annotation("error", f"{e.url} answered HTTP {e.code} {e.reason}"), file=sys.stderr)
         return 1
     except (PublishError, PomError, OSError, http.client.HTTPException) as e:
-        print(f"::error::{e}", file=sys.stderr)
+        print(annotation("error", e), file=sys.stderr)
         return 1
     return 0
 

@@ -36,10 +36,10 @@ NO_KEYS = {"GITHUB_TOKEN", "SONAR_TOKEN"}
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 MENTION = re.compile(r"\bsecrets\b(?:\s*\.\s*(\w+)|\s*\[\s*'(\w+)'\s*\])?", re.IGNORECASE)
 # `npm version` and `npm publish` run nothing but the scripts of the package itself, unless told to
-# ignore them, and `npm install -g npm@<version>` installs npm.
+# ignore them. `npm view` asks the registry, and `npm install -g npm@<version>` installs npm.
 THIRD_PARTY = re.compile(
     r"\b(?:mvnw?|gradlew?|npx|pnpm|yarn|pw|uvx?|pipx?|pip3)\b"
-    r"|\bnpm\s+(?!install -g npm@[\d.]+$|(?:version|publish)\b.*--ignore-scripts)",
+    r"|\bnpm\s+(?!view\b|install -g npm@[\d.]+$|(?:version|publish)\b.*--ignore-scripts)",
     re.MULTILINE,
 )
 
@@ -62,6 +62,21 @@ def _mentions(node, is_expression=False):
 def _script(step):
     """The commands of a step, without comments."""
     return re.sub(r"(?m)^\s*#.*$", "", str(step.get("run", "")))
+
+
+def _run_step(step, values, cwd, **env):
+    """Run a step as GitHub does: its expressions filled in, by a bash that stops at the first error."""
+
+    def fill(text):
+        return EXPRESSION.sub(lambda match: values[match[1].strip()], str(text))
+
+    return subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", fill(step["run"])],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env={**os.environ, **{key: fill(value) for key, value in (step.get("env") or {}).items()}, **env},
+    )
 
 
 def _runs_third_party_code(job):
@@ -157,6 +172,7 @@ def test_every_form_of_a_mention_is_seen(job, expected):
         ("npm install -g npm@latest", True),
         ("npm install -g npm@11.19.1", False),
         ("npm publish --access public --ignore-scripts", False),
+        ('if [ "$(npm view .@1.0 gitHead)" = "$(git rev-parse HEAD)" ]; then true; fi', False),
         ("npm version 1.0 --ignore-scripts\nnpm test", True),
         ("# ./mvnw is not called here\npython3 publish.py", False),
     ],
@@ -251,6 +267,14 @@ def test_nothing_irrevocable_happens_before_everything_is_checked():
     assert found == expected
 
 
+def test_the_build_commits_on_the_branch_the_script_expects():
+    script = (PROJECT_ROOT / "workflow-scripts" / "release-commits.py").read_text(encoding="utf-8")
+    (branch,) = re.findall(r'^BUILD_BRANCH = "(.+)"$', script, re.MULTILINE)
+    commands = "\n".join(_script(step) for step in _load(RELEASE)["jobs"]["build-release"]["steps"])
+    assert re.findall(r"git checkout -b (\S+)", commands) == [branch, branch], "one for each deploy target"
+    assert f'/commits.bundle" {branch} "^$GITHUB_SHA"' in commands
+
+
 def test_the_staged_release_is_there_as_long_as_the_job_can_be_repeated():
     """GitHub allows to re-run failed jobs for 30 days. Nothing else completes a release."""
     steps = _load(RELEASE)["jobs"]["build-release"]["steps"]
@@ -259,7 +283,7 @@ def test_the_staged_release_is_there_as_long_as_the_job_can_be_repeated():
 
 
 def test_the_release_job_has_the_whole_history():
-    """To merge what the branch got in the meantime, and to know earlier releases by their tags."""
+    """To merge the release with what the branch got in the meantime."""
     checkouts = [step for step in _release_steps() if str(step.get("uses", "")).startswith("actions/checkout@")]
     assert "repository" not in checkouts[0]["with"], "the repository that is released comes first"
     assert checkouts[0]["with"]["fetch-depth"] == 0
@@ -274,6 +298,12 @@ def test_the_dry_run_tries_what_is_pushed_later():
 def test_nothing_else_pushes():
     """release-commits.py pushes what it has verified, and never by force."""
     assert not re.search(r"git\s+push|push-action", str(_load(RELEASE)["jobs"]))
+
+
+def test_the_site_never_overwrites_what_another_repository_has_published():
+    """They all push to the same website, and the action pushes by force unless it is told not to."""
+    (site,) = [step for step in _release_steps() if "github-pages-deploy-action@" in str(step.get("uses", ""))]
+    assert site["with"]["force"] is False
 
 
 def test_both_jobs_use_the_same_author():
@@ -309,17 +339,7 @@ def deploy_reports(tmp_path):
             "inputs.report-name": "it",
             "inputs.max-report-runs": "2",
         }
-        env = {
-            key: EXPRESSION.sub(lambda match: values[match[1].strip()], str(value))
-            for key, value in steps[name]["env"].items()
-        }
-        return subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", steps[name]["run"]],
-            capture_output=True,
-            text=True,
-            cwd=workspace,
-            env={**os.environ, **env, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")},
-        )
+        return _run_step(steps[name], values, workspace, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
 
     run.workspace, run.reports, run.names = workspace, tmp_path / "reports", list(steps)
     return run
@@ -359,14 +379,29 @@ def test_the_name_of_the_report_is_checked_before_it_is_used(deploy_reports):
         (lambda report: (report / "directory").symlink_to(".."), False),
         (lambda report: (report / ".git").mkdir(), False),
         (lambda report: (report / ".gitattributes").write_text("* filter=x"), False),
+        (lambda report: (report / "a\n::add-mask::b").mkdir(), False),
+        (lambda report: (report / "##[add-mask]b").write_text("x"), False),
+        (lambda report: (report / os.fsdecode(b"\xff\n::add-mask::b")).write_text("x"), False),
     ],
-    ids=["plain", "file-link", "directory-link", "repository", "attributes"],
+    ids=[
+        "plain",
+        "file-link",
+        "directory-link",
+        "repository",
+        "attributes",
+        "command",
+        "old-command",
+        "command-after-invalid-utf-8",
+    ],
 )
 def test_a_report_consists_of_plain_files(deploy_reports, make, accepted):
     report = deploy_reports.reports / REPORT
     report.mkdir(parents=True)
-    (report / "index.html").write_text("report")
-    make(report)
+    (report / "index [1] #ä.html").write_text("report")
+    try:
+        make(report)
+    except OSError as e:
+        pytest.skip(f"this file system does not take the name: {e}")
 
     result = deploy_reports("Check that the report consists of plain files", REPORT)
 
@@ -439,6 +474,113 @@ def test_a_failed_deployment_of_the_report_is_reported():
 
 
 # ---- npm -------------------------------------------------------------------------------------
+
+# A registry that holds one version: its file has the commit the package was published from.
+NPM = """#!/bin/sh
+case "$1" in
+  version) echo "{\\"version\\": \\"$2\\"}" > package.json ;;
+  view) [ "$2 $3" = ".@1.1.0 gitHead" ] && cat "$REGISTRY" ;;
+  publish) [ ! -e "$REGISTRY" ] && git rev-parse HEAD > "$REGISTRY" ;;
+esac
+"""
+
+
+class NpmRelease:
+    """The job `publish`, run as often as needed on the same commit, like a job that is repeated."""
+
+    def __init__(self, directory):
+        self.origin, self.registry = directory / "origin.git", directory / "registry"
+        self.directory, self.attempts = directory, 0
+        (directory / "bin").mkdir()
+        (directory / "bin" / "npm").write_text(NPM)
+        (directory / "bin" / "npm").chmod(0o755)
+        self.git(directory, "init", "--quiet", "--bare", "--initial-branch=main", str(self.origin))
+        self.released = self.merge({"package.json": '{"version": "1.0.0"}\n', "package-lock.json": "{}\n"})
+
+    def git(self, repository, *args):
+        command = ["git", "-C", str(repository), "-c", "user.name=dev", "-c", "user.email=dev@example.org", *args]
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+    def merge(self, files):
+        """Somebody merges a pull request."""
+        clone = self.directory / "other"
+        if not clone.exists():
+            self.git(self.directory, "clone", "--quiet", str(self.origin), str(clone))
+        for name, content in files.items():
+            (clone / name).write_text(content)
+        self.git(clone, "add", ".")
+        self.git(clone, "commit", "--quiet", "-m", "work")
+        self.git(clone, "push", "--quiet", "origin", "HEAD:main")
+        return self.git(clone, "rev-parse", "HEAD")
+
+    def attempt(self):
+        """Run the job on a fresh checkout and return the result of its last step."""
+        self.attempts += 1
+        checkout = self.directory / f"checkout-{self.attempts}"
+        self.git(self.directory, "clone", "--quiet", str(self.origin), str(checkout))
+        self.git(checkout, "checkout", "--quiet", "-B", "main", self.released)
+        env = {
+            "PATH": f"{self.directory / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            "REGISTRY": str(self.registry),
+            "GITHUB_REF_NAME": "main",
+        }
+        steps = [step for step in _load(NPM_PUBLISH)["jobs"]["publish"]["steps"] if "run" in step]
+        for step in steps:
+            result = _run_step(step, {"steps.config.outputs.current-version": "1.1.0"}, checkout, **env)
+            if result.returncode != 0:
+                break
+        return result
+
+    def refs(self):
+        return self.git(self.origin, "for-each-ref", "--format=%(refname) %(objectname)")
+
+
+@pytest.fixture
+def npm_release(tmp_path):
+    return NpmRelease(tmp_path)
+
+
+def test_an_npm_release_is_published_and_tagged(npm_release):
+    result = npm_release.attempt()
+
+    assert result.returncode == 0, result.stderr
+    git, origin = npm_release.git, npm_release.origin
+    assert npm_release.registry.read_text().strip() == npm_release.released
+    assert git(origin, "rev-parse", "main") == git(origin, "rev-parse", "v1.1.0^{commit}")
+    assert git(origin, "log", "--format=%s", "main") == "release: v1.1.0\nwork"
+    assert git(origin, "show", "main:package.json") == '{"version": "1.1.0"}'
+
+
+def test_a_repeated_npm_release_goes_on_where_it_failed(npm_release):
+    """The package cannot be published twice, and what is published has to be tagged."""
+    hook = npm_release.origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    before = npm_release.refs()
+
+    assert npm_release.attempt().returncode != 0
+    assert npm_release.registry.exists() and npm_release.refs() == before, "published, but not pushed"
+
+    hook.unlink()
+    result = npm_release.attempt()
+    assert result.returncode == 0, result.stderr
+    after = npm_release.refs()
+    assert "refs/tags/v1.1.0" in after
+
+    assert npm_release.attempt().returncode == 0
+    assert npm_release.refs() == after
+
+
+def test_an_npm_release_keeps_what_was_merged_in_the_meantime(npm_release):
+    merged = npm_release.merge({"README.adoc": "newer\n"})
+
+    result = npm_release.attempt()
+
+    assert result.returncode == 0, result.stderr
+    git, origin = npm_release.git, npm_release.origin
+    assert git(origin, "rev-parse", "main^2") == merged
+    assert git(origin, "rev-parse", "main^1") == git(origin, "rev-parse", "v1.1.0^{commit}")
+    assert git(origin, "rev-parse", "v1.1.0^{commit}^") == npm_release.released
 
 
 def test_the_npm_package_is_published_only_after_its_tests():

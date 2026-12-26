@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from conftest import PROJECT_ROOT
 
 SCRIPT = PROJECT_ROOT / "workflow-scripts" / "release-commits.py"
+BRANCH = "staged-release"
 
 ROOT = """<?xml version="1.0" encoding="UTF-8"?>
 <!-- Licence -->
@@ -47,6 +48,15 @@ ROOT = """<?xml version="1.0" encoding="UTF-8"?>
     <plugins><!-- none: 1 < 2
                         and 3 > 2 --></plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>release</id>
+      <properties>
+        <preparationGoals>versions:set-property -Dproperty=version.cui.parent
+          -DnewVersion=${releaseVersion}</preparationGoals>
+      </properties>
+    </profile>
+  </profiles>
 </project>
 """
 APP = """<project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -118,7 +128,7 @@ class Release:
 
     def hand_over(self):
         self.handover.mkdir(exist_ok=True)
-        git(self.build, "bundle", "create", "--quiet", str(self.handover / "commits.bundle"), "release", "^origin/main")
+        git(self.build, "bundle", "create", "--quiet", str(self.handover / "commits.bundle"), BRANCH, "^origin/main")
         return self
 
     def run(self, *args):
@@ -168,7 +178,7 @@ def template(tmp_path_factory):
         git(clone, "remote", "set-url", "origin", "../origin.git")
         git(clone, "config", "user.name", "cuioss-release-bot")
         git(clone, "config", "user.email", "action@github.com")
-    git(repositories / "build", "checkout", "--quiet", "-b", "release")
+    git(repositories / "build", "checkout", "--quiet", "-b", BRANCH)
     return repositories
 
 
@@ -190,7 +200,7 @@ class TestAccepts:
     def test_what_the_release_plugin_does(self, release):
         assert release.prepare().verify() == 0, release.err
 
-        commit = git(release.build, "rev-parse", "release^")
+        commit = git(release.build, "rev-parse", f"{BRANCH}^")
         assert release.out == f"release-commit={commit}\n"
         assert git(release.keys, "rev-parse", "1.2^{commit}") == commit
         assert git(release.keys, "cat-file", "-t", "1.2") == "tag"
@@ -208,8 +218,8 @@ class TestAccepts:
 
         assert release.verify() == 0, release.err
 
-    def test_a_property_that_holds_the_last_release(self, release):
-        git(release.keys, "tag", "1.1", "HEAD")
+    def test_a_property_the_pom_has_the_release_set(self, release):
+        """cuioss-parent-pom records its version in one, with versions:set-property in its preparationGoals."""
         commits = [
             {"pom.xml": released(ROOT, version, tag).replace("parent>1.1<", "parent>1.2<")}
             for version, tag in (("1.2", "1.2"), ("1.3-SNAPSHOT", "HEAD"))
@@ -226,6 +236,8 @@ class TestAccepts:
 # ---- What is refused ------------------------------------------------------------------------
 
 PLUGIN = "<plugins><plugin><artifactId>evil</artifactId></plugin></plugins>"
+# Maven does not know namespaces. An element that gets a prefix is one it ignores, or complains about.
+SAME_NAMESPACE = 'xmlns:m="http://maven.apache.org/POM/4.0.0"'
 
 
 class TestRefuses:
@@ -252,22 +264,28 @@ class TestRefuses:
             ("<url>https://github.com/cuioss/app</url>", "<url>https://example.org</url>", "changes project/scm/url"),
             ("<version.other>7.0<", "<version.other>6.0<", "changes project/properties/version.other"),
             ("<version.other>7.0<", "<version.other>1.2<", "changes project/properties/version.other"),
+            ("cui.parent>1.1<", "cui.parent>1.0<", "changes project/properties/version.cui.parent"),
+            ("property=version.cui.parent", "property=version.other", "properties/preparationGoals"),
             ("<tag>1.2</tag>", "<tag>main</tag>", "changes project/scm/tag"),
             ("2026-12-26T17:00:00Z", "$(id)", "changes project/properties/project.build.outputTimestamp"),
             ('path="false"', 'path="true"', "changes the attribute child.project.url.inherit.append.path in project"),
             (
                 'xmlns="http://maven.apache.org/POM/4.0.0"',
                 'xmlns="http://example.org"',
-                "changes the element in project",
+                "changes the attribute xmlns in project",
             ),
             ("-Da=1 -Db=2", "-Da=1\n-Db=2", "changes project/properties/argLine"),
             ("<version.other>7.0<", "<version.other>7.0 <", "changes project/properties/version.other"),
             ("  <modules>", "\t<modules>", "changes project in pom.xml"),
-            ("4.0.0.xsd", "4.0.0.xsd&#10;", "changes the attribute {http://www.w3.org/2001/XMLSchema-instance}schema"),
+            ("4.0.0.xsd", "4.0.0.xsd&#10;", "changes the attribute xsi:schemaLocation in project"),
             ("<!-- Licence -->", "<!-- License -->", "changes the comment in the document"),
             ("<!-- none:", "<!-- some:", "changes the comment in project/build/plugins"),
             ("</project>", "</project><!-- more -->", "changes the structure"),
             ("<plugins>", "<plugins><?run me?>", "changes the structure"),
+            ("<project ", f"<project {SAME_NAMESPACE} ", "changes the structure"),
+            ("<version.other>7.0</", f"<m:version.other {SAME_NAMESPACE}>7.0</m:", "changes the structure"),
+            ('<?xml version="1.0"', '<?xml version="1.1"', "changes the XML declaration in the document"),
+            ('<?xml version="1.0" encoding="UTF-8"?>\n', "", "changes the structure"),
             ("<version>1.2</version>", "<version>1.1</version>", "changes project/version"),
             ("<module>app</module>", "<module>samples</module>", "changes project/modules/module"),
             ("<project ", '<!DOCTYPE project [<!ENTITY x "y">]>\n<project ', "declares a document type"),
@@ -339,7 +357,7 @@ class TestRefuses:
         git(release.build, "checkout", "--quiet", "-b", "hidden", "origin/main")
         release.commit("hidden", {"evil": "x"})
         hidden = git(release.build, "rev-parse", "HEAD")
-        git(release.build, "checkout", "--quiet", "release")
+        git(release.build, "checkout", "--quiet", BRANCH)
         files = {"pom.xml": released(ROOT, "1.3-SNAPSHOT"), "app/pom.xml": released(APP, "1.3-SNAPSHOT")}
         write(release.build, files)
         git(release.build, "add", "--all")
@@ -382,27 +400,42 @@ class TestRefuses:
             ("site/pipe", os.mkfifo),
             ("site/.gitattributes", lambda path: path.write_text("* filter=x")),
             ("site/.git", lambda path: path.mkdir()),
+            ("site/a\n::add-mask::b", lambda path: path.write_text("x")),
+            ("site/##[add-mask]b", lambda path: path.write_text("x")),
         ],
-        ids=["file-link", "directory-link", "special-file", "attributes", "repository"],
+        ids=["file-link", "directory-link", "special-file", "attributes", "repository", "command", "old-command"],
     )
     def test_anything_but_plain_files_in_the_handover(self, release, name, make):
-        """Later steps would follow a link, and commit the site to the repository of the website."""
+        """Later steps would follow a link. They commit the site to the website, and log its names."""
         release.prepare()
         (release.handover / "site").mkdir()
         (release.handover / "site" / "plain.html").write_text("plain")
         make(release.handover / name)
 
         assert release.verify() == 1
-        assert f"handed over '{name}', which is a link, a special file or one of Git" in release.err
+        assert release.err.startswith(f"::error::the build handed over {name!r} - links, special files, files of Git")
+        assert release.err.count("\n") == 1, "a name must not be able to write a line of its own into the log"
 
-    @pytest.mark.parametrize("content", [None, "no bundle"], ids=["missing", "broken"])
-    def test_a_handover_without_commits(self, release, content):
-        release.handover.mkdir()
-        if content:
-            (release.handover / "commits.bundle").write_text(content)
+    @pytest.mark.parametrize(
+        ("make", "message"),
+        [
+            (lambda bundle, _: None, "the build handed over no Git bundle"),
+            (lambda bundle, _: bundle.write_text("no bundle"), "the build handed over no Git bundle"),
+            (lambda bundle, build: shutil.copytree(build / ".git", bundle), "the build handed over no Git bundle"),
+            (lambda bundle, build: bundle.write_text(f"gitdir: {build}/.git"), "the build handed over no Git bundle"),
+            (lambda bundle, _: bundle.write_text("# v2 git bundle\nbroken\n"), "git -c transfer.fsckObjects=true fetch"),
+        ],
+        ids=["missing", "something-else", "repository", "pointer-to-a-repository", "broken"],
+    )
+    def test_a_handover_without_commits(self, release, make, message):
+        """Git also fetches from a repository in place of the bundle, and obeys its configuration."""
+        bundle = release.prepare().handover / "commits.bundle"
+        bundle.unlink()
+        make(bundle, release.build)
 
         assert release.verify() == 1
-        assert "::error::git" in release.err
+        assert release.err.startswith(f"::error::{message}")
+        assert release.err.count("\n") == 1, "a message must not be able to write a line of its own into the log"
 
 
 def test_refuses_a_version_that_is_tagged_on_another_commit(release):
@@ -419,7 +452,7 @@ class TestPush:
     @pytest.fixture(autouse=True)
     def verified(self, release):
         assert release.prepare().verify() == 0, release.err
-        self.head = git(release.build, "rev-parse", "release")
+        self.head = git(release.build, "rev-parse", BRANCH)
 
     def test_puts_the_branch_and_the_tag_on_the_remote(self, release):
         assert release.push() == 0, release.err
