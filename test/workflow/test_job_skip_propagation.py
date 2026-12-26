@@ -89,6 +89,7 @@ def test_the_check_can_actually_fail():
             "explicit-success": {"needs": "config", "if": "success() && x"},
             "on-failure": {"needs": "config", "if": "failure()"},
             "not-cancelled": {"needs": "config", "if": "!cancelled() && x"},
+            "not-success": {"needs": "config", "if": "${{ ! success() }}"},
             "plain": {"needs": "config"},
         }
     }
