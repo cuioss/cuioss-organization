@@ -491,6 +491,13 @@ def test_the_newest_release_is_not_mistaken_for_an_older_one(release):
         assert release.out.endswith("\nnewest=true\n") and release.err == ""
 
 
+@pytest.mark.parametrize(("version", "newest"), [("1.2-beta.1", False), ("1.2.1-beta.1", True), ("1.2.0", True)])
+def test_a_pre_release_is_older_than_the_release(release, version, newest):
+    git(release.keys, "tag", "1.2")
+
+    assert release.module.is_newest(release.keys, version) is newest
+
+
 # ---- The push -------------------------------------------------------------------------------
 
 

@@ -400,8 +400,8 @@ class TestNeverBackToAnOlderVersion:
     """A release can be propagated late, repeated, or come from a maintenance branch."""
 
     @staticmethod
-    def _propagate(monkeypatch, current, updates=(), opened_meanwhile=(), from_forks=()):
-        """Propagate 2.2.0 to a consumer; return the status, the new branch and the versions of the closed PRs."""
+    def _propagate(monkeypatch, current, updates=(), opened_meanwhile=(), from_forks=(), version="2.2.0"):
+        """Propagate a version to a consumer; return the status, the new branch and the versions of the closed PRs."""
         from subprocess import CompletedProcess
 
         import consumer_update_utils
@@ -436,14 +436,14 @@ class TestNeverBackToAnOlderVersion:
             return mod.make_result("pr_created", pr_url="https://github.com/pull/new")
 
         def git(args, cwd, check=True):
-            return CompletedProcess(args, int(current != "2.2.0") if args[:1] == ["diff"] else 0, "", "")
+            return CompletedProcess(args, int(current != version) if args[:1] == ["diff"] else 0, "", "")
 
         monkeypatch.setattr(consumer_update_utils, "run_gh", gh)
         monkeypatch.setattr(mod, "run_git", git)
         monkeypatch.setattr(mod, "configure_git_author", lambda repo_dir: None)
         monkeypatch.setattr(mod, "clone_consumer_repo", clone)
         monkeypatch.setattr(mod, "create_pr_and_auto_merge", create)
-        result = mod.update_consumer_dependency("cuioss", "app", "de.cuioss", "cui-java-parent", "2.2.0", "parent")
+        result = mod.update_consumer_dependency("cuioss", "app", "de.cuioss", "cui-java-parent", version, "parent")
         return result["status"], seen["branch"], seen["closed"]
 
     def test_an_older_consumer_is_updated_and_older_updates_are_closed(self, monkeypatch):
@@ -464,6 +464,18 @@ class TestNeverBackToAnOlderVersion:
         updates = ["cui-java-parent-2.1.9", "cui-java-parent-2.10.0"]
 
         assert self._propagate(monkeypatch, current, updates) == ("no_changes", None, [])
+
+    @pytest.mark.parametrize(("current", "updates"), [("2.2.0", []), ("2.1.0", ["cui-java-parent-2.2.0"])])
+    def test_a_pre_release_does_not_replace_the_release(self, monkeypatch, current, updates):
+        assert self._propagate(monkeypatch, current, updates, version="2.2.0-beta.1") == ("no_changes", None, [])
+
+    @pytest.mark.parametrize("current", ["2.2.0-beta.1", "2.2-SNAPSHOT"])
+    def test_a_release_replaces_its_pre_releases(self, monkeypatch, current):
+        updates = ["cui-java-parent-2.2.0-RC1"]
+
+        status, _, closed = self._propagate(monkeypatch, current, updates)
+
+        assert (status, closed) == ("pr_created", updates)
 
     def test_a_newer_update_that_is_opened_at_the_same_moment_is_not_closed(self, monkeypatch):
         updates = ["cui-java-parent-2.1.9"]

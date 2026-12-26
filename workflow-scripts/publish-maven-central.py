@@ -124,7 +124,8 @@ def staged_artifacts(staged: Path, modules: list[Module]) -> dict[Module, dict[s
         suffixes = artifacts.get(module, {})
         if ".pom" not in suffixes and (suffixes or not module.optional):
             missing.append(f"the POM of {module}")
-        elif suffixes and module.packaging != "pom" and all(s == ".pom" or s.startswith("-") for s in suffixes):
+        # The main file has the name of the packaging as its extension, or .jar like that of a maven-plugin.
+        elif suffixes and not {".jar", f".{module.packaging}"} & suffixes.keys():
             missing.append(f"the {module.packaging} of {module}")
     if missing:
         raise PublishError(

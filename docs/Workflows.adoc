@@ -634,8 +634,9 @@ job fails, because it has no credentials to upload with. The publishing job then
 
 * reads the modules and their version from the POMs of its own checkout, and publishes nothing at
   all if a single staged file is not an artifact of one of these modules at this version, or if a
-  module, its POM or its main file is missing (`publish-maven-central.py`). Group, artifact and
-  version have to be written out there or inherited: an expression like `${revision}` is refused;
+  module, its POM or its main file is missing (`publish-maven-central.py`). The main file is the
+  `.jar`, or the one named after the packaging, like a `.nar`. Group, artifact and version have to be
+  written out there or inherited: an expression like `${revision}` is refused;
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
   versions in POMs, and creates the tag itself (`release-commits.py`). The root POM needs an `<scm>`
@@ -1033,8 +1034,9 @@ them.
 
 **An older version never replaces a newer one.** It can be released after it, when its job is repeated
 late or when it comes from a maintenance branch. It is published and tagged then, and gets its GitHub
-release, but the site, the "Latest" marker and the consumers stay with the higher version. For this, the
-releases of a repository run one after the other: each `release` job waits for the one before it.
+release, but the site, the "Latest" marker and the consumers stay with the higher version. A pre-release
+like `2.1.0-RC1` is older than `2.1.0`. For all this, the releases of a repository run one after the
+other: each `release` job waits for the one before it.
 
 CAUTION: Do not use "Re-run all jobs" once the `release` job has started. GitHub deletes the staged
 release then, and with it the only copy of the commits that belong to a published version. The new
@@ -1536,6 +1538,10 @@ seven days. On a push to `main`, a tag, or a manual run, the `deploy-reports` jo
 cuioss.github.io, whether the tests succeeded or not. It is the only job that reads the two secrets,
 see <<publishing_jobs>>. Hidden files are not part of a report. A failed deployment fails the
 `conclusion` job.
+
+Reports are told apart by their `report-name`, of which only letters, digits, `.`, `_` and `-` are used.
+The newest ones of each name are kept, as many as `max-report-runs` says. So two callers in one
+repository need names that differ in more than the other characters.
 
 NOTE: With `maven-build.github-token-env: true` in `project.yml` the test step starts Maven with
 `GITHUB_TOKEN` set to the workflow token; see <<GITHUB_TOKEN for Maven Steps>>. The caller's

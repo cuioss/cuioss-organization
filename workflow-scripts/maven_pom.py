@@ -6,7 +6,6 @@ it from the POMs of their own checkout. The POMs come out of Git and not out of 
 working tree: a release publishes the version of a commit that is never checked out.
 """
 
-import itertools
 import posixpath
 import re
 import subprocess
@@ -84,15 +83,18 @@ def parse_pom(text: str, where: str) -> ET.Element:
         raise PomError(f"{where} is not well-formed XML: {e}") from e
 
 
-def version_key(version: str) -> list[int]:
-    """The numbers a version starts with, to tell a higher version from a lower one.
+def version_key(version: str) -> tuple[list[int], bool, str]:
+    """What tells a higher version from a lower one.
 
-    None of 2.4, 2.4.0 and 2.4.0-SNAPSHOT is higher than the others.
+    2.4 and 2.4.0 are the same. A version with a qualifier is lower than the one without, as in 2.4.0-beta.2,
+    2.4.0-beta.10, 2.4.0-RC1, 2.4.0-SNAPSHOT, 2.4.0. Lower than all of them is what starts with no number.
     """
-    numbers = [int(part) for part in itertools.takewhile(str.isdecimal, re.split(r"[.-]", version))]
+    start = re.split(r"[^\d.-]", version, maxsplit=1)[0]
+    qualifier = version[len(start) :].lower()
+    numbers = [int(number) for number in re.findall(r"\d+", start)]
     while numbers and numbers[-1] == 0:
         numbers.pop()
-    return numbers
+    return numbers, not qualifier, re.sub(r"\d+", lambda number: number[0].zfill(20), qualifier)
 
 
 def _coordinate(pom: str, root: ET.Element, name: str, inherited: bool) -> str:

@@ -271,12 +271,24 @@ class TestStagedArtifacts:
             mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.jar"), [APP._replace(optional=optional)])
 
     @pytest.mark.parametrize("optional", [False, True])
-    def test_refuses_a_module_without_its_main_file(self, mod, tmp_path, optional):
+    @pytest.mark.parametrize(
+        ("packaging", "suffix"), [("jar", "-sources.jar"), ("jar", ".txt"), ("jar", ".nar"), ("nar", ".war")]
+    )
+    def test_refuses_a_module_without_its_main_file(self, mod, tmp_path, packaging, suffix, optional):
         """Its POM would be published as a new build, and the file of the previous build would still be the latest."""
-        staged = stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}-sources.jar")
+        staged = stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}{suffix}")
 
-        with pytest.raises(mod.PublishError, match="not stage the jar of de.cuioss:app:1.0"):
-            mod.staged_artifacts(staged, [APP._replace(optional=optional)])
+        with pytest.raises(mod.PublishError, match=f"not stage the {packaging} of de.cuioss:app:1.0"):
+            mod.staged_artifacts(staged, [APP._replace(packaging=packaging, optional=optional)])
+
+    @pytest.mark.parametrize(
+        ("packaging", "suffix"), [("jar", ".jar"), ("nar", ".nar"), ("war", ".war"), ("maven-plugin", ".jar")]
+    )
+    def test_the_main_file_depends_on_the_packaging(self, mod, tmp_path, packaging, suffix):
+        app = APP._replace(packaging=packaging)
+        staged = stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}{suffix}", f"{APP_FILES}.txt")
+
+        assert set(mod.staged_artifacts(staged, [app])[app]) == {".pom", suffix, ".txt"}
 
     def test_refuses_an_incomplete_handover(self, mod, tmp_path):
         with pytest.raises(mod.PublishError, match="the POM of de.cuioss.other:app-extra:1.0 .* skipPublishing"):
@@ -285,7 +297,7 @@ class TestStagedArtifacts:
     def test_a_module_that_is_not_published_may_be_missing(self, mod, tmp_path):
         modules = [APP, OTHER._replace(optional=True)]
 
-        assert list(mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}.nar"), modules)) == [APP]
+        assert list(mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}.jar"), modules)) == [APP]
 
 
 # ---- Signatures -----------------------------------------------------------------------------

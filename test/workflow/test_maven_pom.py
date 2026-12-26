@@ -131,15 +131,29 @@ def test_knows_which_modules_are_not_published(repository, pom, content, optiona
 
 
 @pytest.mark.parametrize(
-    ("lower", "higher"), [("1.9.3", "1.10"), ("3.3", "3.3.1"), ("0.9.10", "1"), ("1.4.4", "2.0-SNAPSHOT"), ("x", "0.1")]
+    ("lower", "higher"),
+    [
+        ("1.9.3", "1.10"),
+        ("3.3", "3.3.1"),
+        ("0.9.10", "1"),
+        ("1.4.4", "2.0-SNAPSHOT"),
+        ("2.4.0-SNAPSHOT", "2.4"),
+        ("2.4.0-RC1", "2.4.0"),
+        ("2.4-RC9", "2.4.0-RC10"),
+        ("2.4.0-beta.2", "2.4.0-beta.10"),
+        ("2.4.0-Beta.10", "2.4.0-RC1"),
+        ("2.4.0-RC1", "2.4.1-beta"),
+        ("v9.9", "0.1"),
+        ("stubs-3.0", "0.0"),
+    ],
 )
 def test_a_higher_version_is_told_from_a_lower_one(lower, higher):
     assert version_key(lower) < version_key(higher)
 
 
-@pytest.mark.parametrize("other", ["2.4.0", "2.4.0.0", "2.4-SNAPSHOT", "2.4.0-RC1", "2.4.x"])
-def test_versions_with_the_same_numbers_are_none_higher_than_the_other(other):
-    assert version_key("2.4") == version_key(other)
+@pytest.mark.parametrize(("one", "other"), [("2.4", "2.4.0"), ("2.4.0", "2.4.0.0"), ("2.4-RC1", "2.4.0-rc1")])
+def test_two_forms_of_a_version_are_none_higher_than_the_other(one, other):
+    assert version_key(one) == version_key(other)
 
 
 def test_directory_is_the_one_of_a_maven_repository():
