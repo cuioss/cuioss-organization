@@ -10,8 +10,8 @@ what the maven-release-plugin does to a repository and nothing else.
   development iteration", with the messages and the author the plugin gives them.
 * They change nothing but the POMs of the reactor, and in those nothing but the project's
   version, the SCM tag, the output timestamp, properties that hold the project's version, and a
-  property the POM itself has the release set. Everything else has to stay as it is, comments
-  and white space included.
+  property the POM itself has the release set to its version. Everything else has to stay as it
+  is, comments and white space included.
 
 The tag is created here and not handed over.
 
@@ -19,7 +19,7 @@ The tag is created here and not handed over.
 branch: what was merged while the release was being built is merged with the release.
 Run it with --dry-run before publishing, so that a conflict or a missing permission stops the
 release while nothing has been published yet. A ruleset that refuses the push is found by the
-real push only. Both commands can be repeated after a failure.
+real push only. Both commands can be repeated after a failure, but not after a later release.
 
 Usage:
     ./release-commits.py verify --handover DIR --version 1.2.0 --next-version 1.3.0-SNAPSHOT
@@ -51,7 +51,7 @@ GAP = re.compile(r"\s{2,}", re.ASCII)
 
 PROPERTY = re.compile(r"project/(?:profiles/profile/)?properties/(?P<name>[^/]+)")
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z|\d+")
-# cuioss-parent-pom has the release record its version in a property.
+# cuioss-parent-pom has the release record its version in a property, which keeps it until the next one.
 RECORDED = re.compile(r"\bversions:set-property\s+-Dproperty=([\w.-]+)")
 
 PUSH_PAUSES = (2, 5, 10, 20)
@@ -99,7 +99,8 @@ def _content(pom: str, where: str) -> list[tuple[str, str, str]]:
             add(f"attribute {attribute}", value)
 
     parser = expat.ParserCreate()
-    parser.buffer_text = True
+    # A text comes in one piece as long as the buffer can hold it, and none is longer than the POM
+    parser.buffer_text, parser.buffer_size = True, len(pom.encode())
     parser.XmlDeclHandler = lambda *declaration: add("XML declaration", " ".join(map(str, declaration)))
     parser.StartElementHandler = start
     parser.EndElementHandler = lambda _: path.pop()
@@ -190,6 +191,12 @@ def _verify_history(repository: Path, base: str, head: str, version: str, next_v
             raise ReleaseError(f"commit {commit} is not one of the maven-release-plugin: {actual!r}")
         verify_commit(repository, base, commit, target, version)
 
+    later = set(git(repository, "tag", "--contains", release, "--list", "[0-9]*").split()) - {version}
+    if later:
+        raise ReleaseError(
+            f"{', '.join(sorted(later))} has been released in the meantime. Going on with {version} would set the "
+            "site and the consumers back to it"
+        )
     tag = f"refs/tags/{version}"
     if not git(repository, "for-each-ref", tag):
         git(

@@ -22,7 +22,6 @@ is exempt: it is always skipped along with a skipped parent, which it cannot
 tell apart from a real skip anyway, so it cannot silently fail open.
 """
 
-import re
 import sys
 from pathlib import Path
 
@@ -30,12 +29,9 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from conftest import PROJECT_ROOT
+from conftest import PROJECT_ROOT, STATUS_FUNCTION
 
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
-# success() is deliberately absent: it is false on a skipped ancestor, exactly
-# like the implicit form, so it does not count as handling the skip.
-STATUS_FUNCTION = re.compile(r"\b(always|failure|cancelled)\s*\(\s*\)")
 
 
 def _needs(job):

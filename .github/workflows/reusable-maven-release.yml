@@ -258,8 +258,8 @@ jobs:
           DEPLOY_SITE: ${{ steps.config.outputs.deploy-site == 'true' }}
 
       # "Re-run failed jobs" finds this artifact again, for the 30 days in which GitHub allows it.
-      # But when this job itself is re-run, as by "Re-run all jobs", GitHub deletes the artifact, and
-      # with it the only copy of the commits that belong to a version that may be published already.
+      # "Re-run all jobs" does not: GitHub deletes it, and with it the only copy of the commits that
+      # belong to a version that may be published already.
       - name: Hand the staged release over to the release job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

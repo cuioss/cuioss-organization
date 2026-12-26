@@ -702,7 +702,6 @@ jobs:
       - name: Deploy reports and cleanup old runs
         env:
           REPORT_DIR: ${{ runner.temp }}/reports/${{ needs.test.outputs.report-dirname }}
-          REPORT_NAME: ${{ inputs.report-name }}
           TARGET_DIR: _pages-deploy/${{ needs.config.outputs.pages-reference }}
           MAX_RUNS: ${{ inputs.max-report-runs }}
         run: |
@@ -712,7 +711,10 @@ jobs:
           # Copy new report into pages checkout
           cp -r "$REPORT_DIR" "$TARGET_DIR/"
 
-          # Cleanup: keep only newest MAX_RUNS report directories
+          # Cleanup: keep only newest MAX_RUNS report directories. Their name is not always the input
+          # `report-name`, because assemble-reports.py leaves out some characters.
+          REPORT_NAME="$(basename "$REPORT_DIR")"
+          REPORT_NAME="${REPORT_NAME%-????-??-??-????-????}"
           cd "$TARGET_DIR"
           DIRS=$(ls -d "$REPORT_NAME"-[0-9][0-9][0-9][0-9]-* 2>/dev/null | sort)
           COUNT=$(echo "$DIRS" | grep -c . || true)

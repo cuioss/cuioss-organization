@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 # What a groupId, an artifactId and a version consist of. A property reference does not match.
 COORDINATE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+CENTRAL_PLUGIN = "central-publishing-maven-plugin"
 XML_ENCODING = re.compile(r"""<\?xml[^>]*\sencoding\s*=\s*["']([^"']*)["']""")
 
 
@@ -29,8 +30,9 @@ class Module(NamedTuple):
     group_id: str
     artifact_id: str
     version: str
-    # Whether a complete build may stage nothing for it: central-publishing-maven-plugin is told to
-    # leave it out, or it belongs to the reactor in a profile only.
+    # Whether a complete build may stage nothing for it: the POMs tell CENTRAL_PLUGIN to leave it out,
+    # or it belongs to the reactor in a profile only. Which profiles are active is not known here, so
+    # one that leaves out a module counts, too.
     optional: bool = False
 
     @property
@@ -107,7 +109,9 @@ def reactor_modules(repository: Path, revision: str = "HEAD") -> list[Module]:
         seen.add(pom)
         root = parse_pom(git(repository, "show", f"{revision}:{pom}"), pom)
         optional = optional or "true" in _texts(root, ".//{*}skipPublishing")
-        excluded.update(_texts(root, ".//{*}excludeArtifacts/*"))
+        for plugin in root.iterfind(".//{*}plugin"):
+            if CENTRAL_PLUGIN in _texts(plugin, "{*}artifactId"):
+                excluded.update(_texts(plugin, ".//{*}excludeArtifacts/*"))
         modules.append(
             Module(
                 pom,

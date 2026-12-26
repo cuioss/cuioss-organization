@@ -634,7 +634,8 @@ job fails, because it has no credentials to upload with. The publishing job then
 
 * reads the modules and their version from the POMs of its own checkout, and publishes nothing at
   all if a single staged file is not an artifact of one of these modules at this version, or if one
-  of the modules is missing (`publish-maven-central.py`);
+  of the modules is missing (`publish-maven-central.py`). Group, artifact and version have to be
+  written out there or inherited: an expression like `${revision}` is refused;
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
   versions in POMs, and creates the tag itself (`release-commits.py`).
@@ -1028,10 +1029,13 @@ that wait for the release run after it. If the publication itself had gone throu
 is available on Maven Central: before that, the artifacts are uploaded a second time, and Central refuses
 them.
 
+If a later version has been released in the meantime, the job refuses to go on, because the site and
+the consumers would fall back to the older one.
+
 CAUTION: Do not use "Re-run all jobs" once the `release` job has started. GitHub deletes the staged
 release then, and with it the only copy of the commits that belong to a published version. The new
 ones do not match what is published, and Central refuses them. The way out is to release the next
-version.
+version. Repeating `build-release` on its own fails the same way, but GitHub keeps the old commits then.
 
 **The site is deployed last**, on the website all repositories share. If another one publishes there at the
 same moment, the step fails instead of overwriting it. "Re-run failed jobs" repeats it.

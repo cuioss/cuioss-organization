@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from conftest import PROJECT_ROOT
+from conftest import PROJECT_ROOT, STATUS_FUNCTION
 
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
 BUILD = "reusable-maven-build.yml"
@@ -65,13 +65,13 @@ def _script(step):
 
 
 def _run_step(step, values, cwd, **env):
-    """Run a step as GitHub does: its expressions filled in, by a bash that stops at the first error."""
+    """Run a step as GitHub does when it names no shell: by `bash -e`, with its expressions filled in."""
 
     def fill(text):
         return EXPRESSION.sub(lambda match: values[match[1].strip()], str(text))
 
     return subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", fill(step["run"])],
+        ["bash", "-e", "-c", fill(step["run"])],
         capture_output=True,
         text=True,
         cwd=cwd,
@@ -270,9 +270,12 @@ def test_nothing_irrevocable_happens_before_everything_is_checked():
 def test_the_build_commits_on_the_branch_the_script_expects():
     script = (PROJECT_ROOT / "workflow-scripts" / "release-commits.py").read_text(encoding="utf-8")
     (branch,) = re.findall(r'^BUILD_BRANCH = "(.+)"$', script, re.MULTILINE)
-    commands = "\n".join(_script(step) for step in _load(RELEASE)["jobs"]["build-release"]["steps"])
-    assert re.findall(r"git checkout -b (\S+)", commands) == [branch, branch], "one for each deploy target"
-    assert f'/commits.bundle" {branch} "^$GITHUB_SHA"' in commands
+    commands = [_script(step) for step in _load(RELEASE)["jobs"]["build-release"]["steps"]]
+    releasing = [command for command in commands if "release:prepare" in command]
+    assert releasing, "non-vacuity"
+    for command in releasing:
+        assert re.findall(r"git checkout -b (\S+)", command.partition("release:prepare")[0]) == [branch]
+    assert any(f'/commits.bundle" {branch} "^$GITHUB_SHA"' in command for command in commands)
 
 
 def test_the_staged_release_is_there_as_long_as_the_job_can_be_repeated():
@@ -336,7 +339,8 @@ def deploy_reports(tmp_path):
             "runner.temp": str(tmp_path),
             "needs.test.outputs.report-dirname": dirname,
             "needs.config.outputs.pages-reference": "demo",
-            "inputs.report-name": "it",
+            # assemble-reports.py leaves out what must not be in the name of a directory
+            "inputs.report-name": "i t*",
             "inputs.max-report-runs": "2",
         }
         return _run_step(steps[name], values, workspace, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
@@ -587,5 +591,5 @@ def test_the_npm_package_is_published_only_after_its_tests():
     jobs = _load(NPM_PUBLISH)["jobs"]
     assert "npm test" in [step.get("run") for step in jobs["test"]["steps"]]
     assert set(jobs["publish"]["needs"]) == {"guard", "test"}
-    assert "always()" not in jobs["publish"]["if"], "a failed test has to skip the publication"
+    assert not STATUS_FUNCTION.search(jobs["publish"]["if"]), "a failed test has to skip the publication"
     assert jobs["publish"]["environment"] == "npm-publish", "npm's trusted publisher names it"

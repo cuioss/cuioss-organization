@@ -445,6 +445,25 @@ def test_refuses_a_version_that_is_tagged_on_another_commit(release):
     assert "1.2 is tagged already, on another commit" in release.err
 
 
+def test_a_long_text_counts_as_one(release):
+    """The parser gets a POM in pieces of 1 MiB. A shorter version in front of a text moves the cut in it."""
+    pom = "<project><version>{}</version><description>" + "x" * 2**20 + "</description></project>"
+
+    changes = release.module.pom_changes(pom.format("1.2-SNAPSHOT"), pom.format("1.2"), "pom.xml")
+    assert changes == [("project/version", "1.2-SNAPSHOT", "1.2")]
+
+
+@pytest.mark.parametrize(("tag", "code"), [("1.3", 1), ("stubs-published", 0)])
+def test_a_release_is_not_repeated_after_a_later_one(release, tag, code):
+    """What follows the push would put the older site in place, and the older version into the consumers."""
+    assert release.prepare().verify() == 0 and release.push() == 0, release.err
+    git(release.origin, "tag", tag, release.merge_to_main({"README.adoc": "later\n"}))
+    git(release.keys, "fetch", "--quiet", "--tags", "origin")
+
+    assert release.verify() == code
+    assert ("1.3 has been released in the meantime" in release.err) is bool(code)
+
+
 # ---- The push -------------------------------------------------------------------------------
 
 

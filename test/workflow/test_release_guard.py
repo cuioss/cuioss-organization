@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from conftest import PROJECT_ROOT, run_script
+from conftest import PROJECT_ROOT, STATUS_FUNCTION, run_script
 
 SCRIPT_PATH = PROJECT_ROOT / ".github/actions/release-guard/release-guard.py"
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
@@ -405,7 +405,7 @@ class TestWorkflowWiring:
                 needed
                 for needed in needs
                 if needed in gated
-                and ("always()" not in condition or f"needs.{needed}.result == 'success'" in condition)
+                and (not STATUS_FUNCTION.search(condition) or f"needs.{needed}.result == 'success'" in condition)
             ]
             assert by_itself or after, f"{workflow_name}: {name} runs whatever the guard says"
             gated.append(name)

@@ -106,8 +106,13 @@ PLUGIN = (
             PLUGIN.format("<excludeArtifacts><artifact>cli</artifact><artifact>core-api</artifact></excludeArtifacts>"),
             {"cli", "core-api"},
         ),
+        (
+            "pom.xml",
+            PLUGIN.replace("central-publishing", "other").format("<excludeArtifacts><a>cli</a></excludeArtifacts>"),
+            set(),
+        ),
     ],
-    ids=["property", "configuration", "false", "another-plugin", "excluded-by-the-root"],
+    ids=["property", "configuration", "false", "deploy-plugin", "excluded-by-the-root", "excluded-from-another-plugin"],
 )
 def test_knows_which_modules_are_not_published(repository, pom, content, optional):
     commit(repository, {pom: (repository / pom).read_text().replace("</project>", f"{content}</project>")})
