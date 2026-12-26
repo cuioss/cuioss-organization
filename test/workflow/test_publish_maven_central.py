@@ -136,13 +136,13 @@ def secrets(private_key, monkeypatch):
     monkeypatch.setenv("GPG_PASSPHRASE", PASSPHRASE)
 
 
-def make_repository(directory, version):
+def make_repository(directory, version, module="app"):
     """A Git repository with a reactor of two modules, app-parent and app."""
     coordinates = "<groupId>de.cuioss</groupId><artifactId>{}</artifactId><version>{}</version>"
     root = coordinates.format("app-parent", version)
     files = {
-        "pom.xml": f"<project>{root}<modules><module>app</module></modules></project>",
-        "app/pom.xml": f"<project><parent>{root}</parent><artifactId>app</artifactId></project>",
+        "pom.xml": f"<project>{root}<packaging>pom</packaging><modules><module>app</module></modules></project>",
+        "app/pom.xml": f"<project><parent>{root}</parent><artifactId>{module}</artifactId></project>",
     }
     for name, content in files.items():
         (directory / name).parent.mkdir(parents=True, exist_ok=True)
@@ -178,7 +178,7 @@ def run(mod, monkeypatch, *args):
 # ---- What may be published ------------------------------------------------------------------
 
 APP = Module("pom.xml", "de.cuioss", "app", "1.0")
-OTHER = Module("other/pom.xml", "de.cuioss.other", "app-extra", "1.0")
+OTHER = Module("other/pom.xml", "de.cuioss.other", "app-extra", "1.0", "pom")
 APP_FILES = "de/cuioss/app/1.0/app-1.0"
 
 
@@ -203,13 +203,14 @@ class TestStagedArtifacts:
             tmp_path,
             ".index",
             f"{APP_FILES}.pom",
+            f"{APP_FILES}.jar",
             *(f"{APP_FILES}.pom.{name}" for name in ("md5", "sha1", "sha256", "sha512")),
             "de/cuioss/app/maven-metadata.xml",
             "de/cuioss/app/1.0/maven-metadata-central-staging.xml",
             "de/cuioss/app/1.0/_remote.repositories",
         )
 
-        assert mod.staged_artifacts(tmp_path, [APP]) == {APP: {".pom": tmp_path / f"{APP_FILES}.pom"}}
+        assert set(mod.staged_artifacts(tmp_path, [APP])[APP]) == {".pom", ".jar"}
 
     @pytest.mark.parametrize(
         "name",
@@ -266,17 +267,25 @@ class TestStagedArtifacts:
 
     @pytest.mark.parametrize("optional", [False, True])
     def test_refuses_a_module_without_pom(self, mod, tmp_path, optional):
-        with pytest.raises(mod.PublishError, match="no POM for de.cuioss:app:1.0"):
+        with pytest.raises(mod.PublishError, match="not stage the POM of de.cuioss:app:1.0"):
             mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.jar"), [APP._replace(optional=optional)])
 
+    @pytest.mark.parametrize("optional", [False, True])
+    def test_refuses_a_module_without_its_main_file(self, mod, tmp_path, optional):
+        """Its POM would be published as a new build, and the file of the previous build would still be the latest."""
+        staged = stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}-sources.jar")
+
+        with pytest.raises(mod.PublishError, match="not stage the jar of de.cuioss:app:1.0"):
+            mod.staged_artifacts(staged, [APP._replace(optional=optional)])
+
     def test_refuses_an_incomplete_handover(self, mod, tmp_path):
-        with pytest.raises(mod.PublishError, match="no POM for de.cuioss.other:app-extra:1.0 .* skipPublishing"):
-            mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom"), [APP, OTHER])
+        with pytest.raises(mod.PublishError, match="the POM of de.cuioss.other:app-extra:1.0 .* skipPublishing"):
+            mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}.jar"), [APP, OTHER])
 
     def test_a_module_that_is_not_published_may_be_missing(self, mod, tmp_path):
         modules = [APP, OTHER._replace(optional=True)]
 
-        assert list(mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom"), modules)) == [APP]
+        assert list(mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom", f"{APP_FILES}.nar"), modules)) == [APP]
 
 
 # ---- Signatures -----------------------------------------------------------------------------
@@ -643,8 +652,10 @@ def test_names_the_secrets_that_are_missing(mod, central, tmp_path, monkeypatch,
     assert central.requests == []
 
 
-def test_coordinates_are_those_of_the_root_project(tmp_path):
-    repository = make_repository(tmp_path, "1.0-SNAPSHOT")
+@pytest.mark.parametrize("module", ["app", "${name}"])
+def test_coordinates_are_those_of_the_root_project(tmp_path, module):
+    """Also when another module cannot be read: that must not stop a run that has nothing to publish."""
+    repository = make_repository(tmp_path, "1.0-SNAPSHOT", module)
 
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "coordinates"], cwd=repository, capture_output=True, text=True, env=os.environ

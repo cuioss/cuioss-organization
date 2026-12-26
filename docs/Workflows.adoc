@@ -1019,10 +1019,10 @@ no effect.
 merged with the release, in a commit `Merge release <version>`. A module that was added at that very
 moment keeps the old version and has to be raised by hand. If the two conflict, the release stops
 before it publishes anything. A re-run would start from the same commit and does not help: start the
-release workflow by hand, on the branch as it is now. Only a conflict that arises during the
-publication itself has to be resolved by hand: the version is published then, but neither pushed nor
-tagged. Its commits are in the workflow artifact `staged-release`, as the branch `staged-release` in
-`commits.bundle`.
+release workflow by hand, on the branch as it is now. Only a conflict that arises after the
+publication has to be resolved by hand, for example when the job is repeated after a later release: the
+version is published then, but neither pushed nor tagged. Its commits are in the workflow artifact
+`staged-release`, as the branch `staged-release` in `commits.bundle`.
 
 **A failed `release` job can be repeated** with "Re-run failed jobs", for the 30 days GitHub allows it
 and the staged release is kept. What has been done is recognised and not done again. Jobs of the caller
@@ -1030,10 +1030,10 @@ that wait for the release run after it. If the publication itself had gone throu
 is available on Maven Central: before that, the artifacts are uploaded a second time, and Central refuses
 them.
 
-**Releases of a repository run one after the other**, each `release` job waits for the one before it. If
-a later version has been released in the meantime, the job refuses to go on, because the site and the
-consumers would fall back to the older one. When the older version is published by then but not tagged,
-it has to be tagged by hand, on its commit in `commits.bundle`.
+**An older version never replaces a newer one.** It can be released after it, when its job is repeated
+late or when it comes from a maintenance branch. It is published and tagged then, and gets its GitHub
+release, but the site, the "Latest" marker and the consumers stay with the higher version. For this, the
+releases of a repository run one after the other: each `release` job waits for the one before it.
 
 CAUTION: Do not use "Re-run all jobs" once the `release` job has started. GitHub deletes the staged
 release then, and with it the only copy of the commits that belong to a published version. The new
@@ -1201,6 +1201,8 @@ dependency-propagation:
 2. The `propagate-to-consumers` job runs one matrix leg per distinct consumer owner and mints one release-bot token per leg, because an installation token is valid for one account
 3. For each consumer repo of that owner, it clones the repo, updates the POM version, creates a PR, and enables auto-merge
 4. Stale PRs from previous version updates are automatically closed with a "Superseded" comment
+
+A consumer never goes back: if it already uses a higher version, or has an open PR for one, it is left as it is and reported as "No Changes".
 
 **Consumers in another organisation:**
 

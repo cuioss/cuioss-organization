@@ -6,6 +6,7 @@ it from the POMs of their own checkout. The POMs come out of Git and not out of 
 working tree: a release publishes the version of a commit that is never checked out.
 """
 
+import itertools
 import posixpath
 import re
 import subprocess
@@ -30,6 +31,7 @@ class Module(NamedTuple):
     group_id: str
     artifact_id: str
     version: str
+    packaging: str = "jar"
     # Whether a complete build may stage nothing for it: the POMs tell CENTRAL_PLUGIN to leave it out,
     # or it belongs to the reactor in a profile only. Which profiles are active is not known here, so
     # one that leaves out a module counts, too.
@@ -82,6 +84,17 @@ def parse_pom(text: str, where: str) -> ET.Element:
         raise PomError(f"{where} is not well-formed XML: {e}") from e
 
 
+def version_key(version: str) -> list[int]:
+    """The numbers a version starts with, to tell a higher version from a lower one.
+
+    None of 2.4, 2.4.0 and 2.4.0-SNAPSHOT is higher than the others.
+    """
+    numbers = [int(part) for part in itertools.takewhile(str.isdecimal, re.split(r"[.-]", version))]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    return numbers
+
+
 def _coordinate(pom: str, root: ET.Element, name: str, inherited: bool) -> str:
     value = root.findtext(f"{{*}}{name}")
     if value is None and inherited:
@@ -92,8 +105,24 @@ def _coordinate(pom: str, root: ET.Element, name: str, inherited: bool) -> str:
     return value
 
 
+def _module(pom: str, root: ET.Element, optional: bool = False) -> Module:
+    return Module(
+        pom,
+        _coordinate(pom, root, "groupId", inherited=True),
+        _coordinate(pom, root, "artifactId", inherited=False),
+        _coordinate(pom, root, "version", inherited=True),
+        root.findtext("{*}packaging", "jar").strip(),
+        optional,
+    )
+
+
 def _texts(root: ET.Element, path: str) -> list[str]:
     return [(element.text or "").strip() for element in root.iterfind(path)]
+
+
+def root_module(repository: Path) -> Module:
+    """The root project alone. The others need not even be readable."""
+    return _module("pom.xml", parse_pom(git(repository, "show", "HEAD:pom.xml"), "pom.xml"))
 
 
 def reactor_modules(repository: Path, revision: str = "HEAD") -> list[Module]:
@@ -112,15 +141,7 @@ def reactor_modules(repository: Path, revision: str = "HEAD") -> list[Module]:
         for plugin in root.iterfind(".//{*}plugin"):
             if CENTRAL_PLUGIN in _texts(plugin, "{*}artifactId"):
                 excluded.update(_texts(plugin, ".//{*}excludeArtifacts/*"))
-        modules.append(
-            Module(
-                pom,
-                _coordinate(pom, root, "groupId", inherited=True),
-                _coordinate(pom, root, "artifactId", inherited=False),
-                _coordinate(pom, root, "version", inherited=True),
-                optional,
-            )
-        )
+        modules.append(_module(pom, root, optional))
         for parent, in_profile in (("", False), ("{*}profiles/{*}profile/", True)):
             for path in _texts(root, f"{parent}{{*}}modules/{{*}}module"):
                 target = posixpath.join(posixpath.dirname(pom), path)

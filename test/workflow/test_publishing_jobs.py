@@ -10,6 +10,7 @@ GitHub hands a job the secrets its definition mentions. A comparison is a mentio
 index like `secrets[name]` mentions all of them. So the rule can be checked in the files.
 """
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -279,7 +280,7 @@ def test_the_build_commits_on_the_branch_the_script_expects():
 
 
 def test_releases_of_a_repository_run_one_after_the_other():
-    """Otherwise a later one could overtake this one after release-commits.py has looked for it."""
+    """Otherwise a newer one could overtake this one after release-commits.py has looked for it."""
     concurrency = _load(RELEASE)["jobs"]["release"]["concurrency"]
     assert "${{" not in concurrency["group"], "one group for all branches and versions"
     assert (concurrency["queue"], concurrency["cancel-in-progress"]) == ("max", False), "none may be cancelled"
@@ -316,6 +317,16 @@ def test_the_site_never_overwrites_what_another_repository_has_published():
     assert site["with"]["force"] is False
 
 
+def test_an_older_release_replaces_neither_the_site_nor_the_latest_release():
+    """It is one that is finished late, or that comes from a maintenance branch."""
+    (site,) = [step for step in _release_steps() if step.get("name") == "Deploy Maven Site"]
+    assert "&& steps.commits.outputs.newest == 'true'" in site["if"]
+
+    (release,) = [step for step in _release_steps() if step.get("name") == "Create GitHub Release"]
+    assert release["with"]["make_latest"] == "${{ steps.commits.outputs.newest }}"
+    assert "newest" not in release["if"], "the release itself is created"
+
+
 def test_both_jobs_use_the_same_author():
     """release-commits.py refuses commits of another author than the one configured in its job."""
     jobs = _load(RELEASE)["jobs"]
@@ -341,13 +352,13 @@ def deploy_reports(tmp_path):
     (workspace / ".cuioss-organization").mkdir(parents=True)
     (workspace / ".cuioss-organization" / ".github").symlink_to(PROJECT_ROOT / ".github")
 
-    def run(name, dirname):
+    def run(name, dirname, report_name="i t*"):
         values = {
             "runner.temp": str(tmp_path),
             "needs.test.outputs.report-dirname": dirname,
             "needs.config.outputs.pages-reference": "demo",
             # assemble-reports.py leaves out what must not be in the name of a directory
-            "inputs.report-name": "i t*",
+            "inputs.report-name": report_name,
             "inputs.max-report-runs": "2",
         }
         return _run_step(steps[name], values, workspace, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
@@ -363,7 +374,9 @@ REPORT = "it-2026-12-26-1826-0730"
     ("dirname", "accepted"),
     [
         (REPORT, True),
-        ("e-2-e.playwright_1-2026-12-26-1826-0730", True),
+        ("e-2-e-2026-12-26-1826-0730", False),
+        (f"it-extra{REPORT[2:]}", False),
+        (REPORT[2:], False),
         ("", False),
         ("it", False),
         (f"../{REPORT}", False),
@@ -376,6 +389,18 @@ REPORT = "it-2026-12-26-1826-0730"
 def test_a_report_is_named_as_the_report_action_names_it(deploy_reports, dirname, accepted):
     result = deploy_reports("Check the name of the report", dirname)
     assert (result.returncode == 0) is accepted, result.stdout
+
+
+@pytest.mark.parametrize("name", ["e-2-e.playwright_1", " i t*\n", "Prüfung [1]", "a.c"])
+def test_every_name_the_report_action_makes_is_accepted(deploy_reports, name):
+    path = PROJECT_ROOT / ".github/actions/assemble-test-reports/assemble-reports.py"
+    spec = importlib.util.spec_from_file_location("assemble_reports", path)
+    action = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(action)
+    dirname = action._make_timestamped_name(action._sanitize_name(name))
+
+    assert deploy_reports("Check the name of the report", dirname, name).returncode == 0, dirname
+    assert deploy_reports("Check the name of the report", dirname.replace(".", "x"), "a.c").returncode != 0
 
 
 def test_the_name_of_the_report_is_checked_before_it_is_used(deploy_reports):
@@ -592,6 +617,12 @@ def test_an_npm_release_keeps_what_was_merged_in_the_meantime(npm_release):
     assert git(origin, "rev-parse", "main^2") == merged
     assert git(origin, "rev-parse", "main^1") == git(origin, "rev-parse", "v1.1.0^{commit}")
     assert git(origin, "rev-parse", "v1.1.0^{commit}^") == npm_release.released
+
+
+def test_an_older_npm_release_does_not_become_the_latest_one():
+    """GitHub compares it with the others then. `true` would make it the latest one whenever the job is repeated."""
+    steps = _load(NPM_PUBLISH)["jobs"]["publish"]["steps"]
+    assert [step["with"]["make_latest"] for step in steps if step.get("name") == "Create GitHub Release"] == ["legacy"]
 
 
 def test_the_npm_package_is_published_only_after_its_tests():

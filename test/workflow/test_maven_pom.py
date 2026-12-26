@@ -10,12 +10,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from conftest import PROJECT_ROOT
 
 sys.path.insert(0, str(PROJECT_ROOT / "workflow-scripts"))
-from maven_pom import Module, PomError, annotation, git, parse_pom, reactor_modules
+from maven_pom import Module, PomError, annotation, git, parse_pom, reactor_modules, root_module, version_key
 
 PROJECT = '<project xmlns="http://maven.apache.org/POM/4.0.0">{}</project>'
 ROOT = PROJECT.format(
     "<groupId>de.cuioss</groupId><artifactId>app-parent</artifactId><version>1.2-SNAPSHOT</version>"
-    "<modules><module>core</module><module>tools/cli-pom.xml</module></modules>"
+    "<packaging>pom</packaging><modules><module>core</module><module>tools/cli-pom.xml</module></modules>"
     "<profiles><profile><modules><module>extra</module></modules></profile></profiles>"
 )
 PARENT = (
@@ -29,7 +29,8 @@ def repository(tmp_path):
     files = {
         "pom.xml": ROOT,
         "core/pom.xml": PROJECT.format(
-            f"{PARENT}<artifactId>core</artifactId><modules><module>../core-api</module></modules>"
+            f"{PARENT}<artifactId>core</artifactId><packaging> pom </packaging>"
+            "<modules><module>../core-api</module></modules>"
         ),
         "core-api/pom.xml": PROJECT.format(
             f"{PARENT}<groupId>de.cuioss.api</groupId><artifactId>core-api</artifactId>"
@@ -58,12 +59,20 @@ def commit(repository, files, init=False):
 
 def test_finds_every_module_with_its_coordinates(repository):
     assert reactor_modules(repository) == [
-        Module("pom.xml", "de.cuioss", "app-parent", "1.2-SNAPSHOT"),
-        Module("core/pom.xml", "de.cuioss", "core", "1.2-SNAPSHOT"),
+        Module("pom.xml", "de.cuioss", "app-parent", "1.2-SNAPSHOT", "pom"),
+        Module("core/pom.xml", "de.cuioss", "core", "1.2-SNAPSHOT", "pom"),
         Module("tools/cli-pom.xml", "de.cuioss", "cli", "1.2-SNAPSHOT"),
         Module("extra/pom.xml", "de.cuioss", "extra", "1.2-SNAPSHOT", optional=True),
         Module("core-api/pom.xml", "de.cuioss.api", "core-api", "1.2-SNAPSHOT"),
     ]
+
+
+def test_the_root_project_can_be_read_without_the_others(repository):
+    commit(repository, {"extra/pom.xml": PROJECT.format(f"{PARENT}<artifactId>${{name}}</artifactId>")})
+
+    with pytest.raises(PomError):
+        reactor_modules(repository)
+    assert root_module(repository) == Module("pom.xml", "de.cuioss", "app-parent", "1.2-SNAPSHOT", "pom")
 
 
 def test_reads_the_revision_and_not_the_working_tree(repository):
@@ -119,6 +128,18 @@ def test_knows_which_modules_are_not_published(repository, pom, content, optiona
 
     found = {module.artifact_id for module in reactor_modules(repository) if module.optional}
     assert found == {"extra", *optional}, "the one in a profile always is"
+
+
+@pytest.mark.parametrize(
+    ("lower", "higher"), [("1.9.3", "1.10"), ("3.3", "3.3.1"), ("0.9.10", "1"), ("1.4.4", "2.0-SNAPSHOT"), ("x", "0.1")]
+)
+def test_a_higher_version_is_told_from_a_lower_one(lower, higher):
+    assert version_key(lower) < version_key(higher)
+
+
+@pytest.mark.parametrize("other", ["2.4.0", "2.4.0.0", "2.4-SNAPSHOT", "2.4.0-RC1", "2.4.x"])
+def test_versions_with_the_same_numbers_are_none_higher_than_the_other(other):
+    assert version_key("2.4") == version_key(other)
 
 
 def test_directory_is_the_one_of_a_maven_repository():

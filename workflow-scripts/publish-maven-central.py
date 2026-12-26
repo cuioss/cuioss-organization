@@ -13,8 +13,8 @@ treated that way:
 * A file is published only as an artifact of a module of this repository, at the version
   this commit has. Both are read from the POMs of the job's own checkout. Anything else in
   the staged directory is an error, and then nothing is uploaded at all.
-* A module without staged files is an error as well, unless the POMs leave it out. It would be
-  missing from a publication that cannot be repeated.
+* A module without its files is an error as well, unless the POMs leave it out. A release cannot be
+  completed later, and next to a new POM a snapshot would keep the main file of the build before.
 * Checksums and signatures are made here; a signature that was staged is an error.
 * The addresses are constants below and a redirect is an error, so the credentials go to
   central.sonatype.com or nowhere.
@@ -57,7 +57,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
-from maven_pom import Module, PomError, annotation, reactor_modules
+from maven_pom import Module, PomError, annotation, reactor_modules, root_module
 
 SNAPSHOT_REPOSITORY = "https://central.sonatype.com/repository/maven-snapshots"
 PUBLISHER_API = "https://central.sonatype.com/api/v1/publisher"
@@ -98,7 +98,7 @@ def staged_artifacts(staged: Path, modules: list[Module]) -> dict[Module, dict[s
 
     Fails when the directory holds anything that is neither an artifact of one of the modules
     nor a known by-product of staging, a link included, and when a module comes without its POM
-    or, unless it is optional, does not come at all.
+    or its main file or, unless it is optional, does not come at all.
     """
     by_directory = {module.directory: module for module in modules}
     artifacts: dict[Module, dict[str, Path]] = {}
@@ -119,11 +119,16 @@ def staged_artifacts(staged: Path, modules: list[Module]) -> dict[Module, dict[s
         raise PublishError(f"the build staged files that are not artifacts of this repository: {names}")
     if not artifacts:
         raise PublishError(f"the build staged nothing in {staged}")
-    required = [module for module in modules if module in artifacts or not module.optional]
-    without_pom = [str(module) for module in required if ".pom" not in artifacts.get(module, {})]
-    if without_pom:
+    missing = []
+    for module in modules:
+        suffixes = artifacts.get(module, {})
+        if ".pom" not in suffixes and (suffixes or not module.optional):
+            missing.append(f"the POM of {module}")
+        elif suffixes and module.packaging != "pom" and all(s == ".pom" or s.startswith("-") for s in suffixes):
+            missing.append(f"the {module.packaging} of {module}")
+    if missing:
         raise PublishError(
-            f"the build staged no POM for {', '.join(without_pom)} - "
+            f"the build did not stage {', '.join(missing)} - "
             "a module that is not meant to be published needs the property skipPublishing"
         )
     return artifacts
@@ -413,7 +418,7 @@ def publish_release(
 
 
 def cmd_coordinates(args: argparse.Namespace) -> None:
-    root = reactor_modules(args.repository)[0]
+    root = root_module(args.repository)
     print(f"group-id={root.group_id}\nartifact-id={root.artifact_id}\nversion={root.version}")
 
 
@@ -443,7 +448,7 @@ def _publish(args: argparse.Namespace, revision: str, version: str) -> None:
 
 
 def cmd_snapshot(args: argparse.Namespace) -> None:
-    version = reactor_modules(args.repository)[0].version
+    version = root_module(args.repository).version
     if not version.endswith("-SNAPSHOT"):
         raise PublishError(f"{version} is not a snapshot version")
     _publish(args, "HEAD", version)

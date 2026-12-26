@@ -281,8 +281,8 @@ jobs:
     needs: [guard, build-release]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
-    # One after the other: release-commits.py refuses to go on after a later release, and nothing
-    # may overtake this job once it has looked for one.
+    # One after the other: release-commits.py looks for a newer release, and none may overtake
+    # this job after that.
     concurrency:
       group: reusable-maven-release
       queue: max
@@ -396,7 +396,7 @@ jobs:
       # what another one has pushed since the action fetched the website. Without it the step
       # fails in that case, and a re-run repairs it.
       - name: Deploy Maven Site
-        if: ${{ steps.config.outputs.deploy-site == 'true' }}
+        if: ${{ steps.config.outputs.deploy-site == 'true' && steps.commits.outputs.newest == 'true' }}
         uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
         with:
           folder: ${{ runner.temp }}/handover/site
@@ -422,7 +422,7 @@ jobs:
           tag_name: ${{ steps.config.outputs.current-version }}
           name: ${{ steps.config.outputs.current-version }}
           generate_release_notes: true
-          make_latest: true
+          make_latest: ${{ steps.commits.outputs.newest }}
 
   # Wait for the released artifact to appear on Maven Central before propagating.
   # Skipped for deploy-target: github-packages, where nothing is published to Maven

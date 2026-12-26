@@ -197,4 +197,6 @@ jobs:
           tag_name: v${{ steps.config.outputs.current-version }}
           name: v${{ steps.config.outputs.current-version }}
           generate_release_notes: true
-          make_latest: true
+          # Whichever is the newest. With `true` it would be this one, also when the job is repeated
+          # after a later release.
+          make_latest: legacy

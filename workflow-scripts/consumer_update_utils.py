@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from maven_pom import version_key
+
 # Result status constants
 STATUS_PR_AUTO_MERGE_ENABLED = "pr_auto_merge_enabled"
 STATUS_PR_AUTO_MERGE_FAILED = "pr_auto_merge_failed"
@@ -263,6 +265,7 @@ def close_stale_prs(
     branch_prefix: str,
     reason: str,
     exclude_branch: str | None = None,
+    version: str | None = None,
 ) -> list[str]:
     """Close open PRs matching a branch prefix with a comment.
 
@@ -271,6 +274,7 @@ def close_stale_prs(
         branch_prefix: Branch name prefix to match
         reason: Comment to add before closing (e.g. "Superseded by #42")
         exclude_branch: Branch name to exclude from closing (the new PR's branch)
+        version: Version the consumer is updated to. A PR for a higher one stays open
 
     Returns:
         List of closed PR URLs.
@@ -280,6 +284,8 @@ def close_stale_prs(
 
     for pr in stale_prs:
         if exclude_branch and pr.get("headRefName") == exclude_branch:
+            continue
+        if version and version_key(pr["headRefName"].removeprefix(branch_prefix)) > version_key(version):
             continue
 
         pr_url = pr["url"]

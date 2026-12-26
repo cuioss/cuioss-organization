@@ -19,7 +19,10 @@ The tag is created here and not handed over.
 branch: what was merged while the release was being built is merged with the release.
 Run it with --dry-run before publishing, so that a conflict or a missing permission stops the
 release while nothing has been published yet. A ruleset that refuses the push is found by the
-real push only. Both commands can be repeated after a failure, but not after a later release.
+real push only. Both commands can be repeated after a failure.
+
+A release can be finished late, after a newer one, or come from a maintenance branch. `verify` says
+whether it is the newest one. Another must not replace the site and the latest GitHub release.
 
 Usage:
     ./release-commits.py verify --handover DIR --version 1.2.0 --next-version 1.3.0-SNAPSHOT
@@ -35,7 +38,7 @@ import time
 from pathlib import Path
 from xml.parsers import expat
 
-from maven_pom import PomError, annotation, git, parse_pom, reactor_modules
+from maven_pom import PomError, annotation, git, parse_pom, reactor_modules, version_key
 
 # The build commits on this branch and bundles it into this file.
 BUILD_BRANCH = "staged-release"
@@ -161,18 +164,14 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
         raise ReleaseError(f"commit {commit} has the version {actual} instead of {target}")
 
 
-def require_no_later_release(repository: Path, base: str, version: str) -> None:
-    """Refuse to release `version` from `base` when another version has been released on top of it.
-
-    A repeated job, or one that was overtaken, would set the site and the consumers back.
-    """
-    tags = git(repository, "tag", "--contains", base, "--no-merged", base, "--list", "[0-9]*").split()
-    later = sorted(set(tags) - {version})
-    if later:
-        raise ReleaseError(
-            f"{', '.join(later)} has been released in the meantime. Going on with {version} would set the site and "
-            "the consumers back to it"
-        )
+def is_newest(repository: Path, version: str) -> bool:
+    """Whether no higher version has been released, from this branch or another one."""
+    newest = max([version, *git(repository, "tag").split()], key=version_key)
+    if version_key(newest) == version_key(version):
+        return True
+    message = f"{newest} has been released already. {version} leaves the site and the latest GitHub release as they are"
+    print(annotation("notice", message), file=sys.stderr)
+    return False
 
 
 def verify(repository: Path, handover: Path, version: str, next_version: str) -> None:
@@ -182,7 +181,6 @@ def verify(repository: Path, handover: Path, version: str, next_version: str) ->
     if not bundle.is_file() or not bundle.read_bytes().startswith(BUNDLE_SIGNATURES):
         raise ReleaseError(f"the build handed over no Git bundle {BUNDLE}")
     base = git(repository, "rev-parse", "HEAD").strip()
-    require_no_later_release(repository, base, version)
     fetch = ("-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-tags")
     git(repository, *fetch, str(bundle), f"+refs/heads/{BUILD_BRANCH}:{VERIFIED_HEAD}")
     head = git(repository, "rev-parse", VERIFIED_HEAD).strip()
@@ -222,7 +220,8 @@ def _verify_history(repository: Path, base: str, head: str, version: str, next_v
         )
     elif git(repository, "rev-parse", f"{tag}^{{commit}}").strip() != release:
         raise ReleaseError(f"{version} is tagged already, on another commit")
-    print(f"release-commit={release}")
+    newest = is_newest(repository, version)
+    print(f"release-commit={release}\nnewest={str(newest).lower()}")
 
 
 # ---- Push -----------------------------------------------------------------------------------
@@ -270,7 +269,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repository", type=Path, default=Path("."), help="Checkout of the commit that is released")
     commands = parser.add_subparsers(dest="command", required=True)
-    verify_parser = commands.add_parser("verify", help="Check the commits; prints release-commit for $GITHUB_OUTPUT")
+    verify_parser = commands.add_parser(
+        "verify", help="Check the commits; prints release-commit and newest for $GITHUB_OUTPUT"
+    )
     verify_parser.add_argument("--handover", type=Path, required=True, help=f"Directory with the build's {BUNDLE}")
     verify_parser.add_argument("--next-version", required=True, help="The next development version")
     push_parser = commands.add_parser("push", help="Push the verified commits and the tag")

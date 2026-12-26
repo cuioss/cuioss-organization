@@ -201,7 +201,7 @@ class TestAccepts:
         assert release.prepare().verify() == 0, release.err
 
         commit = git(release.build, "rev-parse", f"{BRANCH}^")
-        assert release.out == f"release-commit={commit}\n"
+        assert release.out == f"release-commit={commit}\nnewest=true\n"
         assert git(release.keys, "rev-parse", "1.2^{commit}") == commit
         assert git(release.keys, "cat-file", "-t", "1.2") == "tag"
         assert git(release.keys, "for-each-ref", "--format=%(contents:subject)|%(taggername)", "refs/tags/1.2") == (
@@ -423,7 +423,10 @@ class TestRefuses:
             (lambda bundle, _: bundle.write_text("no bundle"), "the build handed over no Git bundle"),
             (lambda bundle, build: shutil.copytree(build / ".git", bundle), "the build handed over no Git bundle"),
             (lambda bundle, build: bundle.write_text(f"gitdir: {build}/.git"), "the build handed over no Git bundle"),
-            (lambda bundle, _: bundle.write_text("# v2 git bundle\nbroken\n"), "git -c transfer.fsckObjects=true fetch"),
+            (
+                lambda bundle, _: bundle.write_text("# v2 git bundle\nbroken\n"),
+                "git -c transfer.fsckObjects=true fetch",
+            ),
         ],
         ids=["missing", "something-else", "repository", "pointer-to-a-repository", "broken"],
     )
@@ -454,25 +457,38 @@ def test_a_long_text_counts_as_one(release):
 
 
 @pytest.mark.parametrize("pushed", [True, False])
-def test_a_release_is_not_repeated_after_a_later_one(release, pushed):
-    """What follows the push would put the older site in place, and the older version into the consumers."""
+@pytest.mark.parametrize("same_branch", [True, False])
+def test_an_older_release_is_told_from_the_newest_one(release, same_branch, pushed):
+    """It may be finished late or come from a maintenance branch, and must not put an older site in place."""
     assert release.prepare().verify() == 0, release.err
     if pushed:
         assert release.push() == 0, release.err
-    git(release.origin, "tag", "1.3", release.merge_to_main({"README.adoc": "later\n"}))
+    if same_branch:
+        newer = release.merge_to_main({"README.adoc": "newer\n"})
+    else:
+        someone = dict.fromkeys(
+            (f"GIT_{role}_{key}" for role in ("AUTHOR", "COMMITTER") for key in ("NAME", "EMAIL")), "dev"
+        )
+        newer = git(release.origin, "commit-tree", "main^{tree}", "-m", "a history of its own", **someone)
+    for version in ("1.3", "1.10"):
+        git(release.origin, "tag", version, newer)
     git(release.keys, "fetch", "--quiet", "--tags", "origin")
 
-    assert release.verify() == 1
-    assert release.err.startswith("::error::1.3 has been released in the meantime")
+    assert release.verify() == 0, release.err
+    assert release.out.endswith("\nnewest=false\n")
+    assert release.err.startswith("::notice::1.10 has been released already")
 
 
-def test_other_tags_do_not_stop_a_release(release):
-    """Neither the one of the release before, nor one that is no version."""
-    git(release.origin, "tag", "1.1", "main")
-    git(release.origin, "tag", "stubs-published", release.merge_to_main({"README.adoc": "later\n"}))
+def test_the_newest_release_is_not_mistaken_for_an_older_one(release):
+    """By the tag of a lower version, by one that is no version, or by its own when it is repeated."""
+    for tag in ("0.9", "1.1.10", "stubs-3.0"):
+        git(release.origin, "tag", tag, release.merge_to_main({"README.adoc": f"{tag}\n"}))
     git(release.keys, "fetch", "--quiet", "--tags", "origin")
+    release.prepare()
 
-    assert release.prepare().verify() == 0, release.err
+    for _ in range(2):
+        assert release.verify() == 0, release.err
+        assert release.out.endswith("\nnewest=true\n") and release.err == ""
 
 
 # ---- The push -------------------------------------------------------------------------------
