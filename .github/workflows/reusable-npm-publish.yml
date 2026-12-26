@@ -55,8 +55,54 @@ jobs:
         id: guard
         uses: cuioss/cuioss-organization/.github/actions/release-guard@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
 
-  publish:
+  # Runs the tests, and is given no secret: tests run third-party code, and code that runs in a
+  # job can read every secret of that job. See "Publishing: Builds and Keys in Separate Jobs"
+  # in docs/Workflows.adoc.
+  test:
     needs: [guard]
+    if: needs.guard.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read project.yml configuration
+        id: config
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
+        with:
+          caller-inputs: ${{ toJSON(inputs) }}
+
+      - name: Set up Node.js ${{ steps.config.outputs.npm-node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.config.outputs.npm-node-version }}
+          registry-url: ${{ steps.config.outputs.npm-registry-url || 'https://registry.npmjs.org' }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Stamp version ${{ steps.config.outputs.current-version }}
+        run: npm version ${{ steps.config.outputs.current-version }} --no-git-tag-version --allow-same-version
+
+      - name: Run tests
+        run: npm test
+
+  # This job may publish the package and holds the key of the release App, which may write to
+  # every repository and past every branch rule. So it installs no dependencies, runs no script of
+  # the package and restores no cache, and it needs nothing from `test` but its success: the
+  # package is published as it is checked out.
+  publish:
+    needs: [guard, test]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -95,7 +141,8 @@ jobs:
         with:
           node-version: ${{ steps.config.outputs.npm-node-version }}
           registry-url: ${{ steps.config.outputs.npm-registry-url || 'https://registry.npmjs.org' }}
-          cache: 'npm'
+          # On by default for a package.json that names npm as its package manager
+          package-manager-cache: false
 
       - name: Upgrade npm for OIDC trusted publishing
         # Node 22 bundles npm 10.x, which cannot do OIDC trusted publishing (needs >= 11.5.1).
@@ -105,14 +152,8 @@ jobs:
         # Only bump past 11.x once the accepted Node range is constrained to match.
         run: npm install -g npm@11.19.1
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
       - name: Stamp version ${{ steps.config.outputs.current-version }}
-        run: npm version ${{ steps.config.outputs.current-version }} --no-git-tag-version --allow-same-version
-
-      - name: Run tests
-        run: npm test
+        run: npm version ${{ steps.config.outputs.current-version }} --no-git-tag-version --allow-same-version --ignore-scripts
 
       - name: Publish to npm (OIDC trusted publishing)
         run: npm publish --provenance --access public --ignore-scripts

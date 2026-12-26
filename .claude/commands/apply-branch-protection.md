@@ -15,7 +15,7 @@ Apply cuioss organization branch protection rulesets to a single repository with
 3. **Ask User for Required Status Checks**
    - Use AskUserQuestion with multiSelect=true
    - Filter discovered checks to include only build and analysis jobs
-   - Exclude auxiliary checks: `deploy-snapshot`, `Dependabot`, `config`, `check-changes`
+   - Exclude auxiliary checks: `build-snapshot`, `deploy-snapshot`, `deploy-reports`, `Dependabot`, `config`, `check-changes`
    - Always include "None (no required checks)" option
    - Header: "Status checks"
    - Question: "Which status checks should be required to pass before merging?"

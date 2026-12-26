@@ -21,11 +21,12 @@ WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
 NPM_PUBLISH_WORKFLOW = WORKFLOWS / "reusable-npm-publish.yml"
 RELEASE_GUARD_ACTION = "cuioss/cuioss-organization/.github/actions/release-guard@"
 
-# Each guarded reusable workflow, mapped to the job that performs the
-# irrevocable publish and must therefore be gated on the guard.
+# Each guarded reusable workflow, mapped to the jobs that must be gated on the
+# guard: the one that builds or tests what is going to be published, and the
+# one that performs the irrevocable publish.
 GUARDED_WORKFLOWS = {
-    "reusable-maven-release.yml": "release",
-    "reusable-npm-publish.yml": "publish",
+    "reusable-maven-release.yml": ("build-release", "release"),
+    "reusable-npm-publish.yml": ("test", "publish"),
 }
 
 PROJECT_YML = """\
@@ -367,7 +368,7 @@ class TestVersionExtraction:
         assert len(run_guard(repo, sha).stdout.strip().split("\n")) == 4
 
 
-@pytest.mark.parametrize(("workflow_name", "publish_job"), sorted(GUARDED_WORKFLOWS.items()))
+@pytest.mark.parametrize(("workflow_name", "gated_jobs"), sorted(GUARDED_WORKFLOWS.items()))
 class TestWorkflowWiring:
     """Every reusable release path must run the guard and gate its publish on it.
 
@@ -379,7 +380,7 @@ class TestWorkflowWiring:
     def _jobs(self, workflow_name: str) -> dict:
         return _load_workflow(WORKFLOWS / workflow_name)["jobs"]
 
-    def test_guard_job_uses_release_guard_action(self, workflow_name, publish_job):
+    def test_guard_job_uses_release_guard_action(self, workflow_name, gated_jobs):
         guard = self._jobs(workflow_name).get("guard")
         assert guard is not None, f"{workflow_name} has no guard job"
         uses = [step.get("uses", "") for step in guard.get("steps", [])]
@@ -388,7 +389,7 @@ class TestWorkflowWiring:
         )
         assert guard.get("outputs", {}).keys() >= {"proceed", "reason"}
 
-    def test_guard_checkout_fetches_full_history_and_tags(self, workflow_name, publish_job):
+    def test_guard_checkout_fetches_full_history_and_tags(self, workflow_name, gated_jobs):
         """At fetch-depth 1 there is no first parent and no tags: the guard would read 'unchanged' forever."""
         steps = self._jobs(workflow_name)["guard"].get("steps", [])
         checkouts = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
@@ -397,13 +398,14 @@ class TestWorkflowWiring:
         assert options.get("fetch-depth") == 0
         assert options.get("fetch-tags") is True
 
-    def test_publish_job_is_gated_on_guard(self, workflow_name, publish_job):
-        job = self._jobs(workflow_name).get(publish_job)
-        assert job is not None, f"{workflow_name} has no {publish_job} job"
-        needs = job.get("needs") or []
-        needs = [needs] if isinstance(needs, str) else list(needs)
-        assert "guard" in needs, f"{workflow_name}: {publish_job} does not depend on guard"
-        condition = re.sub(r"\s+", " ", str(job.get("if", "")))
-        assert "needs.guard.outputs.proceed == 'true'" in condition, (
-            f"{workflow_name}: {publish_job} is not gated on needs.guard.outputs.proceed == 'true'"
-        )
+    def test_jobs_are_gated_on_guard(self, workflow_name, gated_jobs):
+        jobs = self._jobs(workflow_name)
+        for name in gated_jobs:
+            assert name in jobs, f"{workflow_name} has no {name} job"
+            needs = jobs[name].get("needs") or []
+            needs = [needs] if isinstance(needs, str) else list(needs)
+            assert "guard" in needs, f"{workflow_name}: {name} does not depend on guard"
+            condition = re.sub(r"\s+", " ", str(jobs[name].get("if", "")))
+            assert "needs.guard.outputs.proceed == 'true'" in condition, (
+                f"{workflow_name}: {name} is not gated on needs.guard.outputs.proceed == 'true'"
+            )

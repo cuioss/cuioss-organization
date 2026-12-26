@@ -203,6 +203,8 @@ jobs:
           code-result: ${{ steps.filter.outputs.code }}
           include-result: ${{ steps.include.outputs.code-include }}
 
+  # Runs third-party code: Maven plugins, npm packages, containers. It is given no secret, because
+  # code that runs in a job can read every secret of that job. See deploy-reports below.
   test:
     needs: [config, check-changes]
     if: always() && needs.check-changes.outputs.should-test != 'false' && needs.config.result == 'success'
@@ -210,22 +212,14 @@ jobs:
     timeout-minutes: ${{ fromJson(inputs.timeout-minutes) }}
     permissions:
       contents: read
+    outputs:
+      report-dirname: ${{ steps.assemble-reports.outputs.report-dirname }}
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-
-      - name: Generate App Token
-        id: app-token
-        if: ${{ inputs.deploy-reports && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }},cuioss.github.io
-          owner: cuioss
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -255,9 +249,9 @@ jobs:
       # mirror instead of failing the build. It is a profile in ~/.m2/settings.xml, which Maven
       # merges with a repository's own settings, so the repositories that pass `-gs` need
       # nothing. It runs AFTER the ~/.m2 cache restore, because the cache holds the
-      # settings.xml of whichever job saved it. It is deliberately absent from deploy-snapshot,
-      # the release workflow and the GitHub Packages deploy: those jobs hold the Sonatype or
-      # registry credentials, and no job that publishes resolves through a third-party mirror.
+      # settings.xml of whichever job saved it. It is deliberately absent from build-snapshot,
+      # the release workflow and the GitHub Packages deploy: what those jobs build is
+      # published, and nothing that is published is built from a third-party mirror.
       # The same step, byte for byte, sits in every job that resolves dependencies
       # (test_central_fallback.py pins that).
       - name: Add the Maven Central fallback repository
@@ -593,9 +587,6 @@ jobs:
         env:
           REPORT_DIRNAME: ${{ steps.assemble-reports.outputs.report-dirname }}
           REPORT_DIR: ${{ steps.assemble-reports.outputs.report-dir }}
-          PAGES_REF: ${{ needs.config.outputs.pages-reference }}
-          DEPLOY: ${{ inputs.deploy-reports }}
-          REPO: ${{ github.event.repository.name }}
         run: |
           echo "## Integration Test Reports" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
@@ -609,14 +600,84 @@ jobs:
           for entry in "$REPORT_DIR"/logs/*; do
             [ -f "$entry" ] && echo "- \`logs/$(basename "$entry")\`" >> $GITHUB_STEP_SUMMARY
           done
-          # Link to Pages deployment if applicable
-          if [ "$DEPLOY" = "true" ] && [ -n "$PAGES_REF" ]; then
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "**Pages:** https://cuioss.github.io/$PAGES_REF/$REPORT_DIRNAME/" >> $GITHUB_STEP_SUMMARY
+
+      # SAVE ON FAILURE TOO. actions/cache saves only in the post step of a successful job, so a
+      # red build never warmed the cache and the next run downloaded everything again - on the
+      # runs that most need Maven Central to be reachable. Saved here with `!cancelled()` instead,
+      # and only when the exact key was a miss. Resolver bookkeeping of FAILED lookups is removed
+      # first: a `*.lastUpdated` or `resolver-status.properties` entry makes Maven refuse to
+      # retry that artifact until the update interval has elapsed, which would turn one transient
+      # Central error into a cached failure for every later run.
+      - name: Save Maven packages
+        if: ${{ !cancelled() && steps.m2-cache.outputs.cache-hit != 'true' }}
+        run: |
+          find ~/.m2/repository -name '*.lastUpdated' -delete 2>/dev/null || true
+          find ~/.m2/repository -name 'resolver-status.properties' -delete 2>/dev/null || true
+      - name: Store Maven packages
+        if: ${{ !cancelled() && steps.m2-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+
+  # Publishes the report of `test` on cuioss.github.io. This job holds the key of the release App,
+  # which may write to every repository and past every branch rule. So it runs no build tool and
+  # restores no cache, and it treats what it takes over as untrusted: a report becomes content of
+  # the website, and never a path, a command or a script. See "Publishing: Builds and Keys in
+  # Separate Jobs" in docs/Workflows.adoc.
+  deploy-reports:
+    needs: [config, test]
+    if: ${{ always() && inputs.deploy-reports && needs.test.outputs.report-dirname != '' && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      # The name comes from the job that runs third-party code, and becomes a directory of the
+      # website. Nothing but the form assemble-reports.py gives it is accepted.
+      - name: Check the name of the report
+        env:
+          REPORT_DIRNAME: ${{ needs.test.outputs.report-dirname }}
+        run: |
+          if [[ ! "$REPORT_DIRNAME" =~ ^[a-zA-Z0-9._-]+-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-[0-9]{4}$ ]]; then
+            echo "::error::The test job named its report in a way assemble-reports.py never does"
+            exit 1
           fi
 
+      - name: Take over the report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.test.outputs.report-dirname }}
+          path: ${{ runner.temp }}/reports/${{ needs.test.outputs.report-dirname }}
+
+      # A link would let the steps below read or write outside of the report, and a nested
+      # repository would bring a Git configuration of its own.
+      - name: Check that the report consists of plain files
+        env:
+          REPORT_DIR: ${{ runner.temp }}/reports/${{ needs.test.outputs.report-dirname }}
+        run: |
+          if [ -n "$(find "$REPORT_DIR" \( ! -type f ! -type d -o -name '.git*' \) -print -quit)" ]; then
+            echo "::error::The report contains links or Git files and is not published"
+            exit 1
+          fi
+
+      # The website is all this job writes to, so the token is valid for nothing else.
+      - name: Generate App Token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: cuioss.github.io
+          owner: cuioss
+
       - name: Checkout cuioss.github.io
-        if: ${{ always() && inputs.deploy-reports && steps.assemble-reports.outputs.report-dir != '' && steps.app-token.outputs.token && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss.github.io
@@ -624,10 +685,19 @@ jobs:
           sparse-checkout: ${{ needs.config.outputs.pages-reference }}
           token: ${{ steps.app-token.outputs.token }}
 
+      # For generate-overview-index.py. This ref selects which revision of the script executes, so
+      # it is an executed reference exactly like a `uses:` pin — do not hand-edit it out of step
+      # with its siblings; check-internal-pinning.py fails the release if they ever disagree.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cuioss/cuioss-organization
+          ref: 1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
+          sparse-checkout: .github/actions/assemble-test-reports
+          path: .cuioss-organization
+
       - name: Deploy reports and cleanup old runs
-        if: ${{ always() && inputs.deploy-reports && steps.assemble-reports.outputs.report-dir != '' && steps.app-token.outputs.token && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
         env:
-          REPORT_DIR: ${{ steps.assemble-reports.outputs.report-dir }}
+          REPORT_DIR: ${{ runner.temp }}/reports/${{ needs.test.outputs.report-dirname }}
           REPORT_NAME: ${{ inputs.report-name }}
           TARGET_DIR: _pages-deploy/${{ needs.config.outputs.pages-reference }}
           MAX_RUNS: ${{ inputs.max-report-runs }}
@@ -649,20 +719,18 @@ jobs:
           fi
 
       - name: Generate report directory indexes
-        if: ${{ always() && inputs.deploy-reports && steps.assemble-reports.outputs.report-dir != '' && steps.app-token.outputs.token && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
         uses: gacts/directory-listing@aa61588599077453e214abaefde62cae5a0c61df # v1.1.0
         with:
           target: _pages-deploy/${{ needs.config.outputs.pages-reference }}
 
       - name: Commit and push reports
-        if: ${{ always() && inputs.deploy-reports && steps.assemble-reports.outputs.report-dir != '' && steps.app-token.outputs.token && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
         env:
           TARGET_DIR: _pages-deploy/${{ needs.config.outputs.pages-reference }}
           PAGES_TITLE: ${{ needs.config.outputs.pages-reference }}
-          REPORT_DIRNAME: ${{ steps.assemble-reports.outputs.report-dirname }}
+          REPORT_DIRNAME: ${{ needs.test.outputs.report-dirname }}
         run: |
           # Generate overview index (groups reports by name, newest first)
-          python3 ".test-reports/generate-overview-index.py" \
+          python3 .cuioss-organization/.github/actions/assemble-test-reports/generate-overview-index.py \
             --target-dir "$TARGET_DIR" \
             --title "$PAGES_TITLE"
 
@@ -673,30 +741,12 @@ jobs:
           git add .
           git diff --staged --quiet || git commit -m "Deploy test reports: $REPORT_DIRNAME"
           git push
-
-      # SAVE ON FAILURE TOO. actions/cache saves only in the post step of a successful job, so a
-      # red build never warmed the cache and the next run downloaded everything again - on the
-      # runs that most need Maven Central to be reachable. Saved here with `!cancelled()` instead,
-      # and only when the exact key was a miss. Resolver bookkeeping of FAILED lookups is removed
-      # first: a `*.lastUpdated` or `resolver-status.properties` entry makes Maven refuse to
-      # retry that artifact until the update interval has elapsed, which would turn one transient
-      # Central error into a cached failure for every later run.
-      - name: Save Maven packages
-        if: ${{ !cancelled() && steps.m2-cache.outputs.cache-hit != 'true' }}
-        run: |
-          find ~/.m2/repository -name '*.lastUpdated' -delete 2>/dev/null || true
-          find ~/.m2/repository -name 'resolver-status.properties' -delete 2>/dev/null || true
-      - name: Store Maven packages
-        if: ${{ !cancelled() && steps.m2-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          echo "**Report:** https://cuioss.github.io/$PAGES_TITLE/$REPORT_DIRNAME/" >> "$GITHUB_STEP_SUMMARY"
 
   # Gate job for branch protection — always runs, reports aggregate result
   conclusion:
     if: always()
-    needs: [config, check-changes, test]
+    needs: [config, check-changes, test, deploy-reports]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -712,6 +762,11 @@ jobs:
           fi
           if [[ "${{ needs.test.result }}" == "failure" || "${{ needs.test.result }}" == "cancelled" ]]; then
             echo "::error::test job failed or was cancelled"
+            exit 1
+          fi
+          # Skipped is OK: reports are deployed from main, tags and manual runs only.
+          if [[ "${{ needs.deploy-reports.result }}" == "failure" || "${{ needs.deploy-reports.result }}" == "cancelled" ]]; then
+            echo "::error::deploy-reports job failed or was cancelled"
             exit 1
           fi
           echo "All jobs passed or were correctly skipped"

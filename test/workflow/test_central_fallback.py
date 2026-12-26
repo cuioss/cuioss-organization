@@ -10,8 +10,8 @@ What is checked here:
 * the step is in every resolving job, directly after the ~/.m2 cache restore (the cache
   holds the settings.xml of whichever job saved it, so an earlier step would be undone),
   and identical across the jobs;
-* it is in NO job that publishes: those hold the Sonatype or registry credentials and must
-  not resolve through a third-party mirror;
+* it is in NO job that builds what is published, and none of those inherits it from a cached
+  settings.xml either: nothing that is published is built from a third-party mirror;
 * the script does what it claims against a settings.xml of the shape setup-java generates;
 * a job that restores ~/.m2 also saves it when the build failed, after removing the
   resolver's record of failed lookups (which would turn one transient error into a cached
@@ -58,13 +58,14 @@ def _jobs_with_step(name):
                 yield path.name, job_name, steps
 
 
-def _publishing_jobs():
+def _jobs_building_what_is_published():
+    """Yield (workflow, job, steps) for every job that takes Maven as far as the deploy phase."""
     for path in sorted(WORKFLOWS.glob("*.yml")):
         doc = yaml.safe_load(path.read_text())
         for job_name, job in (doc.get("jobs") or {}).items():
             steps = job.get("steps") or []
-            if any((step.get("with") or {}).get("server-id") for step in steps):
-                yield path.name, job_name
+            if any(re.search(r"\./mvnw .*\s(deploy|release:perform)\s", step.get("run") or "") for step in steps):
+                yield path.name, job_name, steps
 
 
 FALLBACK_JOBS = list(_jobs_with_step(STEP_NAME))
@@ -129,12 +130,28 @@ def test_step_is_identical_across_jobs():
     assert len({_step(steps, STEP_NAME)["run"] for _, _, steps in FALLBACK_JOBS}) == 1
 
 
-def test_no_publishing_job_resolves_through_the_mirror():
-    """The jobs that hold publishing credentials never get the third-party mirror."""
-    publishing = set(_publishing_jobs())
-    assert publishing, "non-vacuity: publishing jobs exist"
+def test_nothing_that_is_published_is_built_from_the_mirror():
+    """The jobs that build it never get the third-party mirror."""
+    publishing = {(workflow, job) for workflow, job, _ in _jobs_building_what_is_published()}
+    assert publishing == {
+        ("reusable-maven-build.yml", "build-snapshot"),
+        ("reusable-maven-release.yml", "build-release"),
+        ("reusable-maven-github-packages-deploy.yml", "deploy"),
+    }
     resolving = {(workflow, job) for workflow, job, _ in FALLBACK_JOBS}
     assert not publishing & resolving, f"publishing jobs with the fallback: {sorted(publishing & resolving)}"
+
+
+def test_nothing_that_is_published_gets_the_mirror_from_the_cache():
+    """A cached ~/.m2 brings the settings.xml of another job along, until setup-java writes its own."""
+    restoring = 0
+    for workflow, job, steps in _jobs_building_what_is_published():
+        uses = [str(step.get("uses", "")).split("@")[0] for step in steps]
+        for index, step in enumerate(steps):
+            if uses[index].startswith("actions/cache") and "~/.m2" in str(step["with"]["path"]).split():
+                restoring += 1
+                assert index < uses.index("actions/setup-java"), f"{workflow}:{job}"
+    assert restoring == 1, "non-vacuity: build-snapshot restores ~/.m2"
 
 
 @pytest.mark.parametrize(("workflow", "job", "steps"), FALLBACK_JOBS, ids=JOB_IDS)

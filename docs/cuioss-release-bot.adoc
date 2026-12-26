@@ -63,6 +63,10 @@ Settings → Rules → Rulesets → Edit → Add bypass
   with:
     github_token: ${{ steps.release-token.outputs.token }}
 ----
++
+Never in a job that also runs Maven, npm or any other build. The build runs third-party code, which
+can read the private key out of the job, and that key opens every repository. See
+xref:Workflows.adoc#publishing_jobs[Publishing: Builds and Keys in Separate Jobs].
 
 == Installation
 
@@ -74,10 +78,14 @@ Manage at: `https://github.com/organizations/cui-oss/settings/installations`
 
 The app token is used for:
 
-* **Maven site deployment** during releases (`reusable-maven-release.yml`)
-* **Test report deployment** during integration tests (`reusable-maven-integration-tests.yml`)
+* **Release commits, tag and Maven site** of a release (`reusable-maven-release.yml`), with access to
+the consumer repo and `cuioss.github.io`
+* **Version commit and tag** of an npm release (`reusable-npm-publish.yml`), with access to the
+consumer repo
+* **Test report deployment** after integration tests (`reusable-maven-integration-tests.yml`), with
+access to `cuioss.github.io` only
 
-Both use `actions/create-github-app-token` with access to the consumer repo and `cuioss.github.io`, replacing the former `PAGES_DEPLOY_TOKEN` PAT.
+All use `actions/create-github-app-token`, in a job that runs no build.
 
 * **Release propagation** to consumer repositories: the workflow-pin update PRs of a
 cuioss-organization release (`release.yml`) and the parent/dependency update PRs of a library

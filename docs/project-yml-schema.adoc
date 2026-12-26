@@ -102,7 +102,7 @@ jobs:
 |`maven-build.skip-on-docs-only` |boolean |`true` |Skip build when only documentation/config files changed
 |`maven-build.paths-ignore-extra` |array |`[]` |Additional glob patterns to treat as non-code (beyond built-in defaults)
 |`maven-build.paths-code-extra` |array |`[]` |Glob patterns that count as code even when they match the docs-only ignore list (built-in defaults or `paths-ignore-extra`): a change touching any of them builds. Read by the build and integration-test workflows, not by pyprojectx verify (which has its own `extra-buildable` input). Empty: the gate is unchanged
-|`maven-build.snapshot-deploy-timeout` |integer |`30` |Timeout in minutes for the snapshot deploy job
+|`maven-build.snapshot-deploy-timeout` |integer |`30` |Timeout in minutes for each job of the snapshot deploy
 |`maven-build.github-token-env` |boolean |`false` |Start Maven with `GITHUB_TOKEN` set to the workflow token in every step that runs it (build, integration tests, release). For builds that resolve from a GitHub Packages registry. Off: the environment of those steps is unchanged
 |`maven-build.deploy-target` |string |`'maven-central'` |`maven-central` or `github-packages`. Any other value fails the configuration step
 |`maven-build.packages-server-id` |string |`'github'` |`settings.xml` server id for the GitHub Packages registry; must equal the repository id in the POM's `distributionManagement`. Read with `deploy-target: github-packages` only
@@ -420,7 +420,7 @@ maven-build:
   maven-profiles-release: 'release,javadoc'
   npm-cache: false
   skip-on-docs-only: true         # Skip build when only docs/config changed
-  snapshot-deploy-timeout: 30    # Timeout in minutes for snapshot deploy job
+  snapshot-deploy-timeout: 30    # Timeout in minutes for each job of the snapshot deploy
   # github-token-env: true        # GITHUB_TOKEN for every Maven step (resolving from GitHub Packages)
   # deploy-target: github-packages  # Publish to GitHub Packages instead of Maven Central
   # packages-server-id: my-org    # Repository id in the POM's distributionManagement

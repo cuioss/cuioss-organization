@@ -8,6 +8,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from conftest import PROJECT_ROOT, run_script
 
+# The script imports its siblings
+sys.path.insert(0, str(PROJECT_ROOT / "workflow-scripts"))
+
 SCRIPT_PATH = PROJECT_ROOT / "workflow-scripts/update-consumer-repo.py"
 VALID_SHA = "abcdef1234567890abcdef1234567890abcdef12"
 

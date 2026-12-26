@@ -54,7 +54,7 @@ on:
         type: string
         default: ''
       snapshot-deploy-timeout:
-        description: 'Timeout in minutes for the snapshot deploy job'
+        description: 'Timeout in minutes for each job of the snapshot deploy'
         required: false
         type: number
         default: 30
@@ -69,8 +69,8 @@ on:
       github-packages-deploy:
         description: >-
           'true' when project.yml maven-build.deploy-target is github-packages and this
-          run met every condition under which the deploy-snapshot job publishes to Maven
-          Central otherwise. The caller's deploy job, which calls
+          run met every condition under which a snapshot is published to Maven Central
+          otherwise. The caller's deploy job, which calls
           reusable-maven-github-packages-deploy.yml, runs on exactly this.
         value: ${{ jobs.conclusion.outputs.github-packages-deploy }}
     secrets:
@@ -458,9 +458,9 @@ jobs:
       # mirror instead of failing the build. It is a profile in ~/.m2/settings.xml, which Maven
       # merges with a repository's own settings, so the repositories that pass `-gs` need
       # nothing. It runs AFTER the ~/.m2 cache restore, because the cache holds the
-      # settings.xml of whichever job saved it. It is deliberately absent from deploy-snapshot,
-      # the release workflow and the GitHub Packages deploy: those jobs hold the Sonatype or
-      # registry credentials, and no job that publishes resolves through a third-party mirror.
+      # settings.xml of whichever job saved it. It is deliberately absent from build-snapshot,
+      # the release workflow and the GitHub Packages deploy: what those jobs build is
+      # published, and nothing that is published is built from a third-party mirror.
       # The same step, byte for byte, sits in every job that resolves dependencies
       # (test_central_fallback.py pins that).
       - name: Add the Maven Central fallback repository
@@ -762,9 +762,9 @@ jobs:
       # mirror instead of failing the build. It is a profile in ~/.m2/settings.xml, which Maven
       # merges with a repository's own settings, so the repositories that pass `-gs` need
       # nothing. It runs AFTER the ~/.m2 cache restore, because the cache holds the
-      # settings.xml of whichever job saved it. It is deliberately absent from deploy-snapshot,
-      # the release workflow and the GitHub Packages deploy: those jobs hold the Sonatype or
-      # registry credentials, and no job that publishes resolves through a third-party mirror.
+      # settings.xml of whichever job saved it. It is deliberately absent from build-snapshot,
+      # the release workflow and the GitHub Packages deploy: what those jobs build is
+      # published, and nothing that is published is built from a third-party mirror.
       # The same step, byte for byte, sits in every job that resolves dependencies
       # (test_central_fallback.py pins that).
       - name: Add the Maven Central fallback repository
@@ -1022,9 +1022,9 @@ jobs:
       # mirror instead of failing the build. It is a profile in ~/.m2/settings.xml, which Maven
       # merges with a repository's own settings, so the repositories that pass `-gs` need
       # nothing. It runs AFTER the ~/.m2 cache restore, because the cache holds the
-      # settings.xml of whichever job saved it. It is deliberately absent from deploy-snapshot,
-      # the release workflow and the GitHub Packages deploy: those jobs hold the Sonatype or
-      # registry credentials, and no job that publishes resolves through a third-party mirror.
+      # settings.xml of whichever job saved it. It is deliberately absent from build-snapshot,
+      # the release workflow and the GitHub Packages deploy: what those jobs build is
+      # published, and nothing that is published is built from a third-party mirror.
       # The same step, byte for byte, sits in every job that resolves dependencies
       # (test_central_fallback.py pins that).
       - name: Add the Maven Central fallback repository
@@ -1248,6 +1248,17 @@ jobs:
           key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
 
 
+  # PUBLISHING TAKES TWO JOBS. A Maven build runs third-party code: plugins and what they
+  # depend on, npm packages and their install scripts. Code that runs in a job can read every
+  # secret the job was given, from the environment or out of the runner's memory. So
+  # build-snapshot builds and is given none; deploy-snapshot is given the signing key and the
+  # Sonatype token, and runs no build tool and restores no cache - only pinned actions, git,
+  # gpg and workflow-scripts/, which treats the staged files as untrusted input.
+  #
+  # GitHub gives a job the secrets its definition mentions, and a comparison is a mention:
+  # `secrets.X != ''` puts X into the job. That is why build-snapshot does not even check
+  # whether they are there. test_publishing_jobs.py holds both workflows to all of this.
+  #
   # Build health is asserted DIRECTLY (needs.build.result == 'success'), never inferred
   # through sonar-build. sonar-build says nothing about build: it is skipped whenever
   # Sonar is disabled or skipped for dependabot, and since it stopped depending on build
@@ -1257,12 +1268,12 @@ jobs:
   # TEST would compile cleanly here and publish a snapshot whose tests never passed.
   # Consumers resolve those snapshots.
   #
-  # build is in `needs` for that assertion only; the deploy step rebuilds from source and
+  # build is in `needs` for that assertion only; build-snapshot rebuilds from source and
   # consumes no artifact from it. The sonar-build clause stays as it was: with build health
   # checked directly, 'skipped' there now means only what it is meant to mean.
   #
-  # MAVEN CENTRAL ONLY. With project.yml maven-build.deploy-target: github-packages this
-  # job is skipped, and nothing in this workflow publishes. A GitHub Packages deploy
+  # MAVEN CENTRAL ONLY. With project.yml maven-build.deploy-target: github-packages both
+  # jobs are skipped, and nothing in this workflow publishes. A GitHub Packages deploy
   # needs `packages: write` on the job's token, and a called workflow can only restrict
   # the caller's token: a job here that requested it would give every caller that does
   # not grant it - all Maven Central consumers - a startup failure before any job runs
@@ -1270,18 +1281,13 @@ jobs:
   # job skipped by its `if:`. The publish therefore lives in
   # reusable-maven-github-packages-deploy.yml, which the consumer calls from a second
   # job that grants the permission. See docs/workflow-examples/maven-github-packages-caller.yml.
-  deploy-snapshot:
+  build-snapshot:
     needs: [config, check-changes, build, quarkus-alignment, sonar-build]
     if: ${{ always() && needs.check-changes.outputs.should-build != 'false' && needs.config.outputs.enable-snapshot-deploy == 'true' && needs.config.outputs.deploy-target != 'github-packages' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.build.result == 'success' && needs.quarkus-alignment.result == 'success' && (needs.sonar-build.result == 'success' || needs.sonar-build.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJson(needs.config.outputs.snapshot-deploy-timeout) }}
     permissions:
       contents: read
-    outputs:
-      # Exposed so `conclusion` can tell a non-SNAPSHOT version (post-release, no
-      # deploy attempted, job still succeeds) apart from an actual publish.
-      version: ${{ steps.project.outputs.version }}
-      published: ${{ steps.verify-publish.outcome == 'success' }}
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -1290,14 +1296,15 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The job's only ~/.m2 cache - see the note on this step in the build job.
       #
       # BEFORE setup-java, unlike in the other jobs, and that order is load-bearing: the
       # cached ~/.m2 contains the settings.xml of whichever job saved it, normally a
-      # build leg's, which has no `central` server. Restored after setup-java it would
-      # replace the settings.xml written for this deploy, and the step below that
-      # declares the repository origin would then fail on a missing `central` server.
+      # build leg's, which names the Google mirror of Maven Central. setup-java then writes
+      # a settings.xml of its own, so nothing that is published was built from that mirror.
       - name: Cache Maven packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1311,7 +1318,7 @@ jobs:
       # the build job - and failed when Central refused (HTTP 429, TokenSheriff and cui-portal-ui on
       # 2026-12-22). A cache of its own, holding only the difference: a second copy of ~/.m2 would
       # cost the large repositories up to 800 MB per entry of the 10 GB GitHub grants. It holds
-      # artifacts only, never ~/.m2/settings.xml or a key.
+      # artifacts only, never ~/.m2/settings.xml.
       - name: Restore the artifacts only the deploy resolves
         id: deploy-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1326,55 +1333,12 @@ jobs:
           cp -R ~/.m2-deploy/. ~/.m2/repository/
           touch "$RUNNER_TEMP/deploy-resolve-start"
 
+      # No `server-id` and no `gpg-private-key`: Maven neither signs nor uploads here.
       - name: Set up JDK ${{ needs.config.outputs.java-version }} for snapshot release
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ needs.config.outputs.java-version }}
           distribution: 'temurin'
-          server-id: central
-          server-username: MAVEN_USERNAME
-          server-password: MAVEN_PASSWORD
-          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-          gpg-passphrase: MAVEN_GPG_PASSPHRASE
-
-      # Maven 3.10.0 sends a settings.xml server's credentials only to origins associated
-      # with that server id, and the id `central` is associated with
-      # https://repo.maven.apache.org alone. setup-java writes the server without
-      # <repositoryOrigins> and has no input for it, so without this step the Sonatype
-      # credentials are never sent to central.sonatype.com and the deploy fails with
-      # HTTP 401 ("Not using credentials of server 'central'"). Maven 3.9.x does not know
-      # the element: it logs "Unrecognised tag: 'repositoryOrigins'" and carries on.
-      # Fails closed: a settings.xml without exactly one `central` server is an error,
-      # not a silent no-op, because the no-op is the 401 this step exists to prevent.
-      - name: Declare central.sonatype.com as an origin of the central server
-        run: |
-          python3 - <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          settings = Path.home() / ".m2" / "settings.xml"
-          origins = (
-              "  <repositoryOrigins>\n"
-              "        <repositoryOrigin>https://central.sonatype.com</repositoryOrigin>\n"
-              "      </repositoryOrigins>\n"
-              "    "
-          )
-          text = settings.read_text(encoding="utf-8")
-          if "<repositoryOrigin>https://central.sonatype.com</repositoryOrigin>" in text:
-              print(f"{settings} already declares https://central.sonatype.com as a repository origin")
-              sys.exit(0)
-          patched, count = re.subn(
-              r"(<server>\s*<id>central</id>.*?)(</server>)",
-              lambda match: match.group(1) + origins + match.group(2),
-              text,
-              flags=re.DOTALL,
-          )
-          if count != 1:
-              sys.exit(f"::error::expected exactly one 'central' server in {settings}, found {count}")
-          settings.write_text(patched, encoding="utf-8")
-          print(f"Declared https://central.sonatype.com as a repository origin of server 'central' in {settings}")
-          PY
 
       - name: Cache npm packages
         if: ${{ needs.config.outputs.npm-cache == 'true' }}
@@ -1399,51 +1363,7 @@ jobs:
           unset MAVEN_GITHUB_TOKEN
           echo "version=$(./mvnw --no-transfer-progress help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_OUTPUT
 
-      # The root project's own groupId:artifactId is the "representative artifact" the
-      # publish check below reads back — it is part of every reactor build regardless of
-      # packaging, so no per-project selection logic is needed.
-      - name: Extract project coordinates
-        id: coordinates
-        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
-        env:
-          MAVEN_GITHUB_TOKEN: ${{ needs.config.outputs.github-token-env == 'true' && github.token || '' }}
-        run: |
-          if [ -n "$MAVEN_GITHUB_TOKEN" ]; then export GITHUB_TOKEN="$MAVEN_GITHUB_TOKEN"; fi
-          unset MAVEN_GITHUB_TOKEN
-          echo "group-id=$(./mvnw --no-transfer-progress help:evaluate -Dexpression=project.groupId -q -DforceStdout)" >> $GITHUB_OUTPUT
-          echo "artifact-id=$(./mvnw --no-transfer-progress help:evaluate -Dexpression=project.artifactId -q -DforceStdout)" >> $GITHUB_OUTPUT
-
-      # Checked out into a subdirectory, AFTER the consumer checkout above: an
-      # actions/checkout with no `path:` clears the workspace root and would take this
-      # with it. The directory holds no pom.xml, so it is invisible to the reactor.
-      #
-      # This ref selects which revision of workflow-scripts/ executes, so it is an
-      # executed reference exactly like a `uses:` pin — do not hand-edit it out of step
-      # with its siblings. The release job's pre-tag pass rewrites it to the commit being
-      # tagged, and check-internal-pinning.py fails the release if it ever disagrees.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
-        with:
-          repository: cuioss/cuioss-organization
-          ref: 1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
-          sparse-checkout: workflow-scripts
-          path: .cuioss-organization
-
-      # `mvn deploy` exiting 0 only proves Maven finished without error — not that a
-      # newer snapshot reached the repository. Read the pre-deploy state now, immediately
-      # before the deploy step, so `deploy-start` brackets the deploy as tightly as
-      # possible. See workflow-scripts/check-snapshot-published.py for why this exists
-      # (cuioss-organization#278).
-      - name: Record pre-deploy snapshot metadata
-        id: before-publish
-        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
-        run: |
-          python3 .cuioss-organization/workflow-scripts/check-snapshot-published.py record \
-            --group-id "${{ steps.coordinates.outputs.group-id }}" \
-            --artifact-id "${{ steps.coordinates.outputs.artifact-id }}" \
-            --version "${{ steps.project.outputs.version }}" >> "$GITHUB_OUTPUT"
-
-      - name: Deploy Snapshot with Maven, version ${{ steps.project.outputs.version }}
+      - name: Stage Snapshot with Maven, version ${{ steps.project.outputs.version }}
         if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
         # -DskipTests (not -Dmaven.test.skip=true): tests already ran in the build
         # job, so re-running them here is waste - but test SOURCES must still be
@@ -1467,26 +1387,26 @@ jobs:
           # produced 1779 identical lines before the cap. Because the reactor only emits
           # [INFO] while stuck, the failure is silent: a client-API fix merged and
           # published nothing, and consumers kept resolving the previous snapshot.
-          ./mvnw -B -T1 --no-transfer-progress -P${{ needs.config.outputs.maven-profiles-snapshot }} deploy -DskipTests
+          #
+          # The last three options end the deploy where the keys would be needed: nothing is
+          # signed, and central-publishing-maven-plugin (0.12.0 or later) leaves the files in
+          # the given directory, laid out as a Maven repository, instead of uploading them.
+          ./mvnw -B -T1 --no-transfer-progress -P${{ needs.config.outputs.maven-profiles-snapshot }} deploy -DskipTests \
+            -Dgpg.skip=true -DskipUpload=true "-DdeferredDirectory=$RUNNER_TEMP/staged"
         env:
-          MAVEN_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
-          MAVEN_PASSWORD: ${{ secrets.OSS_SONATYPE_PASSWORD }}
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           MAVEN_GITHUB_TOKEN: ${{ needs.config.outputs.github-token-env == 'true' && github.token || '' }}
 
-      # A `deploy` step that exits 0 is not proof of a publish (see the `record` step
-      # above) — confirm the representative artifact's snapshot timestamp actually
-      # advanced past both the pre-deploy reading and the moment this deploy started.
-      - name: Verify the snapshot was actually published
-        id: verify-publish
+      # `overwrite` is for a re-run of the whole workflow, which stages anew. A re-run of
+      # deploy-snapshot alone finds the artifact of the first attempt.
+      - name: Hand the staged snapshot over to deploy-snapshot
         if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
-        run: |
-          python3 .cuioss-organization/workflow-scripts/check-snapshot-published.py verify \
-            --group-id "${{ steps.coordinates.outputs.group-id }}" \
-            --artifact-id "${{ steps.coordinates.outputs.artifact-id }}" \
-            --version "${{ steps.project.outputs.version }}" \
-            --before-timestamp "${{ steps.before-publish.outputs.before-timestamp }}" \
-            --deploy-start "${{ steps.before-publish.outputs.deploy-start }}"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-snapshot
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
       # Saved after a failed deploy too, like the build's cache: what did arrive need not be asked
       # for again. Left out are the resolver's records of failed lookups, metadata (it goes stale)
@@ -1506,15 +1426,107 @@ jobs:
           path: ~/.m2-deploy
           key: ${{ runner.os }}-deploy-only-${{ hashFiles('**/pom.xml') }}
 
+  # Signs and uploads what build-snapshot staged. This job holds the keys: no build tool, no
+  # cache, and nothing that was computed in build-snapshot, whose outputs a compromised build
+  # controls. Version and coordinates come from this job's own checkout.
+  deploy-snapshot:
+    needs: [config, build-snapshot]
+    if: ${{ always() && needs.build-snapshot.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJson(needs.config.outputs.snapshot-deploy-timeout) }}
+    permissions:
+      contents: read
+    outputs:
+      # Exposed so `conclusion` can tell a non-SNAPSHOT version (post-release, no
+      # deploy attempted, job still succeeds) apart from an actual publish.
+      version: ${{ steps.project.outputs.version }}
+      published: ${{ steps.verify-publish.outcome == 'success' }}
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Checked out into a subdirectory, AFTER the consumer checkout above: an
+      # actions/checkout with no `path:` clears the workspace root and would take this
+      # with it.
+      #
+      # This ref selects which revision of workflow-scripts/ executes, so it is an
+      # executed reference exactly like a `uses:` pin — do not hand-edit it out of step
+      # with its siblings. The release job's pre-tag pass rewrites it to the commit being
+      # tagged, and check-internal-pinning.py fails the release if it ever disagrees.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cuioss/cuioss-organization
+          ref: 1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
+          sparse-checkout: workflow-scripts
+          path: .cuioss-organization
+
+      # The root project's own groupId:artifactId is the "representative artifact" the
+      # publish check below reads back — it is part of every reactor build regardless of
+      # packaging, so no per-project selection logic is needed.
+      - name: Read version and coordinates of the project
+        id: project
+        run: python3 .cuioss-organization/workflow-scripts/publish-maven-central.py coordinates >> "$GITHUB_OUTPUT"
+
+      # Outside the workspace: staged files never lie among the files of a checkout.
+      - name: Take over the staged snapshot
+        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged-snapshot
+          path: ${{ runner.temp }}/staged
+
+      # An upload that went through does not prove that a newer snapshot reached the
+      # repository. Read the state before it now, immediately before the publishing step, so
+      # `deploy-start` brackets that step as tightly as possible. See
+      # workflow-scripts/check-snapshot-published.py for why this exists
+      # (cuioss-organization#278).
+      - name: Record pre-deploy snapshot metadata
+        id: before-publish
+        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
+        run: |
+          python3 .cuioss-organization/workflow-scripts/check-snapshot-published.py record \
+            --group-id "${{ steps.project.outputs.group-id }}" \
+            --artifact-id "${{ steps.project.outputs.artifact-id }}" \
+            --version "${{ steps.project.outputs.version }}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and publish the snapshot, version ${{ steps.project.outputs.version }}
+        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
+        run: python3 .cuioss-organization/workflow-scripts/publish-maven-central.py snapshot --staged "$RUNNER_TEMP/staged"
+        env:
+          OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
+          OSS_SONATYPE_PASSWORD: ${{ secrets.OSS_SONATYPE_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+      # Confirm that the representative artifact's snapshot timestamp actually advanced
+      # past both the reading above and the moment this deploy started.
+      - name: Verify the snapshot was actually published
+        id: verify-publish
+        if: ${{ endsWith(steps.project.outputs.version, '-SNAPSHOT') }}
+        run: |
+          python3 .cuioss-organization/workflow-scripts/check-snapshot-published.py verify \
+            --group-id "${{ steps.project.outputs.group-id }}" \
+            --artifact-id "${{ steps.project.outputs.artifact-id }}" \
+            --version "${{ steps.project.outputs.version }}" \
+            --before-timestamp "${{ steps.before-publish.outputs.before-timestamp }}" \
+            --deploy-start "${{ steps.before-publish.outputs.deploy-start }}"
+
   # Gate job for branch protection — always runs, reports aggregate result
   conclusion:
     if: always()
-    needs: [gate, covering-run-check, config, check-changes, build, quarkus-alignment, sonar-build, deploy-snapshot]
+    needs: [gate, covering-run-check, config, check-changes, build, quarkus-alignment, sonar-build, build-snapshot, deploy-snapshot]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     outputs:
-      # The `if:` of deploy-snapshot with the deploy target inverted — keep the two in
+      # The `if:` of build-snapshot with the deploy target inverted — keep the two in
       # step. It is the single statement of "this run may publish a snapshot"; the
       # publish itself needs a permission no job of this workflow can request.
       github-packages-deploy: ${{ needs.check-changes.outputs.should-build != 'false' && needs.config.outputs.enable-snapshot-deploy == 'true' && needs.config.outputs.deploy-target == 'github-packages' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.build.result == 'success' && needs.quarkus-alignment.result == 'success' && (needs.sonar-build.result == 'success' || needs.sonar-build.result == 'skipped') }}
@@ -1576,7 +1588,12 @@ jobs:
             echo "::error::sonar-build job failed"
             exit 1
           fi
-          # Deploy-snapshot: failure is an error; skipped is OK (not on main, etc.)
+          # Build-snapshot and deploy-snapshot: failure is an error; skipped is OK (not on
+          # main, etc.). deploy-snapshot is skipped, too, when build-snapshot fails.
+          if [[ "${{ needs.build-snapshot.result }}" == "failure" || "${{ needs.build-snapshot.result }}" == "cancelled" ]]; then
+            echo "::error::build-snapshot job failed"
+            exit 1
+          fi
           if [[ "${{ needs.deploy-snapshot.result }}" == "failure" || "${{ needs.deploy-snapshot.result }}" == "cancelled" ]]; then
             echo "::error::deploy-snapshot job failed"
             exit 1

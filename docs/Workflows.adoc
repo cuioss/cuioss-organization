@@ -380,7 +380,7 @@ jobs:
 |`snapshot-deploy-timeout`
 |number
 |`30`
-|Timeout in minutes for the snapshot deploy job
+|Timeout in minutes for each job of the snapshot deploy
 |===
 
 === Outputs
@@ -390,7 +390,7 @@ jobs:
 |Output |Description
 
 |`github-packages-deploy`
-|`'true'` when `maven-build.deploy-target` is `github-packages` and the run met every condition under which `deploy-snapshot` would otherwise publish to Maven Central: default branch, snapshot deploy enabled, not a docs-only change, `build` and `quarkus-alignment` successful, `sonar-build` successful or skipped. Empty or `'false'` otherwise. See <<Publishing to GitHub Packages>>.
+|`'true'` when `maven-build.deploy-target` is `github-packages` and the run met every condition under which a snapshot would otherwise be published to Maven Central: default branch, snapshot deploy enabled, not a docs-only change, `build` and `quarkus-alignment` successful, `sonar-build` successful or skipped. Empty or `'false'` otherwise. See <<Publishing to GitHub Packages>>.
 |===
 
 === Java Versions per Event
@@ -496,12 +496,12 @@ Maven Central throttles shared CI runner addresses (`403`, `429`). The jobs that
 
 The alignment script reads the Quarkus BOM from Central and, when Central refuses, from the same mirror.
 
-`deploy-snapshot` additionally keeps a small cache of its own, `~/.m2-deploy`, with only what the deploy downloads beyond
+`build-snapshot` additionally keeps a small cache of its own, `~/.m2-deploy`, with only what the deploy downloads beyond
 the build's cache (the publishing and signing plugins). The build's cache never contains it, because the build jobs save
 that key first.
 
-The jobs that publish (`deploy-snapshot`, the release workflow, the GitHub Packages deploy) hold the Sonatype or
-registry credentials and never resolve through the mirror. `test_central_fallback.py` pins both facts.
+The jobs that build what is published (`build-snapshot`, the release workflow, the GitHub Packages deploy) never
+resolve through the mirror. `test_central_fallback.py` pins that.
 
 [[npm_caching]]
 === npm caching
@@ -591,20 +591,90 @@ green — the failure only appears when an application starts. It has shipped th
 There is no opt-out: a non-Quarkus project skips itself, and a Quarkus project that cannot be
 checked is exactly the case the gate exists for.
 
+[[publishing_jobs]]
+=== Publishing: Builds and Keys in Separate Jobs
+
+A build runs third-party code: Maven plugins, npm packages, and all they bring along. Code that runs
+in a job can read every secret the job was given, from the environment or out of the runner's
+memory. And the keys of these workflows open far more than one repository: all of them share one
+signing key and one Sonatype token, and the key of `cuioss-release-bot` may write to each of them,
+past every branch rule. One compromised dependency in one build would have been enough to take
+them. Therefore no job that builds holds a key, and no job that holds a key builds:
+
+[cols="2,1,1"]
+|===
+| |Builds, without a key |Publishes, without a build
+
+|Maven snapshot (`reusable-maven-build.yml`)
+|`build-snapshot`
+|`deploy-snapshot`
+
+|Maven release (`reusable-maven-release.yml`)
+|`build-release`
+|`release`
+
+|Test reports (`reusable-maven-integration-tests.yml`)
+|`test`
+|`deploy-reports`
+
+|npm release (`reusable-npm-publish.yml`)
+|`test`
+|`publish`
+|===
+
+A publishing job restores no cache either, because a build may have written it, and it treats
+everything it takes over from the building job as untrusted.
+
+**Maven Central.** The building job runs Maven up to the point where a key would be needed:
+`-Dgpg.skip=true` leaves out the signatures, and `-DskipUpload=true` makes the
+`central-publishing-maven-plugin` stage the files instead of uploading them. It hands them over as a
+workflow artifact. This takes version 0.12.0 or later of that plugin; with an older one the building
+job fails, because it has no credentials to upload with. The publishing job then works with `git`,
+`gpg` and two scripts. It:
+
+* reads the modules and their version from the POMs of its own checkout, and publishes nothing at
+  all if a single staged file is not an artifact of one of these modules at this version
+  (`publish-maven-central.py`);
+* computes the checksums and signs, uploads, and for a release waits until Central has validated it;
+* accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
+  versions in POMs, and creates the tag itself (`release-commits.py`).
+
+**Test reports and npm.** `deploy-reports` takes the report over as an artifact, and publishes it only
+if its name is one the report action gives and it consists of plain files. `publish` takes over
+nothing: it installs no dependencies, and publishes the package as it is checked out.
+
+**What remains.** A compromised build can still put bad content into what its own repository
+publishes at that moment: the artifacts of this one version, the site, the test report. What it can
+no longer do is take the keys, publish under any other coordinates or version, or change the code of
+a repository.
+
+**Two exceptions.** `SONAR_TOKEN` stays in the jobs that build, because the analysis is a part of the
+Maven build; nothing can be published with it. And in a GitHub Packages deploy with
+`maven-build.sign-artifacts: true` Maven itself signs, with the key its caller passes.
+
+**A job has a secret as soon as its definition mentions it.** The comparison `secrets.X != ''` is a
+mention, and `secrets[name]` is one of all secrets. So the building jobs do not even check whether the
+secrets are there: a missing one is reported by the publishing job, before it publishes anything.
+`test_publishing_jobs.py` fails when a job both holds a key and runs a build or restores a cache.
+
+The rule is worth following in a repository's own workflows, too: a job that runs Maven and then
+pushes something with the token of the release App gives the key of that App to every plugin of the
+build.
+
 === Snapshot Publish Verification
 
-`mvn deploy` exiting `0` proves Maven finished without error — not that a newer snapshot reached
-the repository. TokenSheriff run https://github.com/cuioss/TokenSheriff/actions/runs/34214468714[34214468714]
+An upload that ends without an error does not prove that a newer snapshot reached the
+repository. TokenSheriff run https://github.com/cuioss/TokenSheriff/actions/runs/34214468714[34214468714]
 published nothing for four days while `deploy-snapshot` reported green or cancelled, because a
 parallel reactor deadlocked inside the `central-publishing-maven-plugin`'s cross-module
-coordination (`-T1` on the deploy step now prevents that specific deadlock). Nothing checked the
+coordination (`-T1` in `build-snapshot` now prevents that specific deadlock). Nothing checked the
 *result* of a deploy that runs to completion without one — that is what this step closes
 (cuioss/cuioss-organization#278).
 
-**How it decides.** Immediately before `mvn deploy` runs, the job reads the project's own root
+**How it decides.** Immediately before the upload, `deploy-snapshot` reads the project's own root
 `groupId:artifactId` — a safe "representative artifact" present in every reactor build regardless
 of packaging — from its version-level `maven-metadata.xml` on the Central Publishing snapshot
-repository (`https://central.sonatype.com/repository/maven-snapshots/`). After the deploy step, it
+repository (`https://central.sonatype.com/repository/maven-snapshots/`). After the upload, it
 reads the same metadata again and fails the job unless the published
 `<versioning><snapshot><timestamp>` both:
 
@@ -614,8 +684,8 @@ reads the same metadata again and fails the job unless the published
 * is not older than the moment this deploy started (a stale read of leftover metadata from a prior
   run is not evidence of *this* run's publish).
 
-This only runs when `project.version` ends in `-SNAPSHOT`; the deploy step itself is a no-op
-otherwise (see the `conclusion` note below).
+This only runs when the project's version ends in `-SNAPSHOT`; otherwise nothing is staged and
+nothing is published (see the `conclusion` note below).
 
 **Making a silent skip visible.** The `conclusion` job could previously only tell that
 `deploy-snapshot` did not fail — a job-level skip (snapshot deploy disabled for the repo) and a
@@ -692,11 +762,11 @@ maven-build:
   maven-profiles-release: ''
 ----
 
-With `deploy-target: github-packages` the `deploy-snapshot` job of this workflow is skipped, and
-with it every Maven Central step: the `central` server, the `central.sonatype.com` origin patch,
-the Sonatype and GPG secrets, and the snapshot publish verification. This workflow then publishes
-nothing. The publish runs in `reusable-maven-github-packages-deploy.yml`, called from a second job
-of the consumer's workflow:
+With `deploy-target: github-packages` the `build-snapshot` and `deploy-snapshot` jobs of this
+workflow are skipped, and with them everything that concerns Maven Central: staging, signing, the
+upload, and the snapshot publish verification. This workflow then publishes nothing. The publish
+runs in `reusable-maven-github-packages-deploy.yml`, called from a second job of the consumer's
+workflow:
 
 [source,yaml]
 ----
@@ -728,7 +798,7 @@ it — the way `actions: read` did in v0.21.0. So the permission is requested on
 only GitHub Packages consumers call, and the Maven Central caller contract is unchanged.
 
 The `github-packages-deploy` output keeps the decision in one place: it is the condition of
-`deploy-snapshot` with the deploy target inverted, so a snapshot is published to GitHub Packages
+`build-snapshot` with the deploy target inverted, so a snapshot is published to GitHub Packages
 under exactly the conditions it would be published to Maven Central.
 
 The empty profile lists are deliberate. The defaults (`release-snapshot,javadoc` and
@@ -922,19 +992,43 @@ NOTE: The site deployment replaces the content of the `pages.reference` folder o
 
 NOTE: The four Maven Central secrets are declared optional, because a caller with
 `maven-build.deploy-target: github-packages` passes none of them. For a Maven Central release they
-are as necessary as before: without them `release:perform` fails at signing or with HTTP 401 —
-before anything is pushed, since the push steps follow it.
+are necessary: without them the `release` job fails and names the missing ones, before anything is
+published or pushed.
+
+=== What a Release Does
+
+. `guard` decides whether there is a version to release, see <<Release Guard>>.
+. `build-release` runs `release:prepare`, builds the site, and stages the artifacts with
+  `release:perform`. It has no credential and pushes nothing, see <<publishing_jobs>>.
+. `release` verifies the commits, tries out the push, signs and publishes the artifacts, pushes the
+  commits and the tag, deploys the site, and creates the GitHub release — in this order, so that
+  whatever can be found wrong is found before the publication, which cannot be undone.
+. `wait-for-maven-central` and `propagate-to-consumers` take the new version to the consumers.
+
+**The tag is named after the version**, `1.2.0`, in every repository. A `tagNameFormat` in the POM has
+no effect.
+
+**The branch is never overwritten.** What was merged into it while the release was being built is
+merged with the release, in a commit `Merge release <version>`. If the two conflict, the release
+stops before it publishes anything. Only a conflict that arises during the publication itself has to be
+resolved by hand: the version is published then, but neither pushed nor tagged. Its commits are in
+the workflow artifact `staged-release`, as the branch `release` in `commits.bundle`.
+
+**A failed `release` job can be repeated** with "Re-run failed jobs", as long as the staged release
+is kept (seven days). What has been done is recognised and not done again. If the publication itself
+had gone through, wait until the version is available on Maven Central: before that, the artifacts
+are uploaded a second time, and Central refuses them. "Re-run all jobs" is no substitute. It makes
+new commits, which are refused once the version is tagged.
 
 === Releasing to GitHub Packages
 
 With `maven-build.deploy-target: github-packages` (see <<Publishing to GitHub Packages>>) the
-`release` job prepares, tags and pushes the release, and publishes nothing:
+release is prepared, tagged and pushed, but not published:
 
-* The JDK is set up without a server and without a GPG key; the `central` server and its
-  `central.sonatype.com` origin patch are skipped.
-* The Maven step runs `release:prepare` and, when the site is deployed, the site build — but not
-  `release:perform`, which is the publish. No Sonatype or GPG secret reaches it. `GITHUB_TOKEN` is
-  always set on it.
+* `build-release` runs `release:prepare` and, when the site is deployed, the site build — but not
+  `release:perform`, which stages the artifacts. `GITHUB_TOKEN` is always set on it.
+* `release` leaves out signing and publishing, and reads no Sonatype or GPG secret. It verifies and
+  pushes as for Maven Central.
 * `wait-for-maven-central` is skipped. `propagate-to-consumers` still runs — it does not depend on
   that job's success — and its summary says that availability was not checked.
 
@@ -966,7 +1060,7 @@ jobs:
 
 Three consequences of the split:
 
-* **The tag exists before the artifacts do.** In a Maven Central release `release:perform` publishes
+* **The tag exists before the artifacts do.** In a Maven Central release the publication comes
   first and the push follows. Here a failed `publish` job leaves a tagged, unpublished release; it
   is repaired by re-running that job, not by releasing again — the release guard refuses a version
   that is already tagged.
@@ -1405,6 +1499,12 @@ jobs:
 
 NOTE: Pages deployment uses the cuioss-release-bot app token, not a PAT. Secrets are only required when `deploy-reports` is enabled.
 
+The tests run in the `test` job, which reads no secret. The report is a workflow artifact, kept for
+seven days. On a push to `main`, a tag, or a manual run, the `deploy-reports` job copies it to
+cuioss.github.io, whether the tests succeeded or not. It is the only job that reads the two secrets,
+see <<publishing_jobs>>. Hidden files are not part of a report. A failed deployment fails the
+`conclusion` job.
+
 NOTE: With `maven-build.github-token-env: true` in `project.yml` the test step starts Maven with
 `GITHUB_TOKEN` set to the workflow token; see <<GITHUB_TOKEN for Maven Steps>>. The caller's
 permissions stay `contents: read`.
@@ -1710,7 +1810,11 @@ jobs:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ----
 
-The `publish` job runs only when the `guard` job lets it: a merged edit to `project.yml` that
+The `test` job runs the tests, and `publish` publishes the package once they have succeeded. The two
+are separate because only `publish` has keys, see <<publishing_jobs>>. It installs no dependencies
+and runs no script of the package, so a package that has to be built first is not supported.
+
+Both run only when the `guard` job lets them: a merged edit to `project.yml` that
 did not change `release.current-version`, or changed it to an already-tagged version, is a
 no-op. See <<Release Guard>> — the npm path is guarded identically to the Maven one.
 
