@@ -918,7 +918,7 @@ same reason a deleted test is green.
 
 NOTE: Pages deployment uses the cuioss-release-bot app token (generated from `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`), not a separate PAT.
 
-NOTE: The site deployment replaces the content of the `pages.reference` folder on cuioss.github.io, except for its `benchmarks` directory. That directory holds the published benchmark reports and the only copy of their trend history.
+NOTE: The site deployment replaces the content of the `pages.reference` folder on cuioss.github.io, except for the `benchmarks` directory and the test report directories (`<report-name>-YYYY-MM-DD-HHmm-SSSS`). The first holds the published benchmark reports and the only copy of their trend history. The folder's `index.html` is replaced by the one of the site, so the overview of the test reports is back only after the next report deployment.
 
 NOTE: The four Maven Central secrets are declared optional, because a caller with
 `maven-build.deploy-target: github-packages` passes none of them. For a Maven Central release they

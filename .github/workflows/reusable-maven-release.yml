@@ -330,12 +330,14 @@ jobs:
           folder: target/site
           repository-name: cuioss/cuioss.github.io
           target-folder: ${{ steps.config.outputs.pages-reference }}
-          # The action deletes everything in the target folder that the site does not contain. The
-          # benchmark pages of a consumer live there too, and with them the only copy of its trend
-          # history. The pattern is an rsync one: anchored to the target folder, `***` covers the
-          # directory and all of its contents.
+          # The action deletes everything in the target folder that the site does not contain. Two
+          # other things a consumer publishes live there too: its benchmark pages, with the only copy
+          # of their trend history, and the integration test reports, one directory per run named
+          # <report-name>-YYYY-MM-DD-HHmm-SSSS by assemble-test-reports. The patterns are rsync ones:
+          # anchored to the target folder, `***` covers the directory and all of its contents.
           clean-exclude: |
             /benchmarks/***
+            /*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]/***
           branch: main
           token: ${{ steps.release-token.outputs.token }}
 
