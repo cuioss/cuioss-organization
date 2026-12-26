@@ -634,8 +634,8 @@ job fails, because it has no credentials to upload with. The publishing job then
 
 * reads the modules and their version from the POMs of its own checkout, and publishes nothing at
   all if a single staged file is not an artifact of one of these modules at this version, or if one
-  of the modules is missing (`publish-maven-central.py`). Group, artifact and version have to be
-  written out there or inherited: an expression like `${revision}` is refused;
+  of the modules is missing, with or without its POM (`publish-maven-central.py`). Group, artifact
+  and version have to be written out there or inherited: an expression like `${revision}` is refused;
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
   versions in POMs, and creates the tag itself (`release-commits.py`). The root POM needs an `<scm>`
@@ -646,9 +646,10 @@ above it, or by naming it in `excludeArtifacts` of the `central-publishing-maven
 only a profile adds may be missing, too. `maven.deploy.skip` has no effect on that plugin.
 
 **Test reports and npm.** `deploy-reports` takes the report over as an artifact, and publishes it only
-if its name is one the report action gives and it consists of plain files. The same goes for the site
-of a release: links, files of Git, and names with control characters are refused. `publish` takes over
-nothing: it installs no dependencies, and publishes the package as it is checked out.
+if it has the name the report action makes of the caller's `report-name`, and consists of plain files.
+The same goes for the files of a release's site: links, files of Git, and names with control characters
+are refused. `publish` takes over nothing: it installs no dependencies, and publishes the package as it
+is checked out.
 
 **What remains.** A compromised build can still put bad content into what its own repository
 publishes at that moment: the artifacts of this one version, the site, the test report. What it can
