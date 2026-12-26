@@ -88,11 +88,11 @@ def npm_tag_prefix() -> str:
     template instead of restating it: if the workflow ever tags differently,
     the already-tagged test exercises the new form rather than a stale literal.
     """
-    pattern = re.compile(r'git tag -a "([^"$]*)\$\{\{\s*steps\.config\.outputs\.current-version\s*\}\}"')
+    pattern = re.compile(r'git tag -a "([^"$]*)\$VERSION"')
     for job in _load_workflow(NPM_PUBLISH_WORKFLOW)["jobs"].values():
         for step in job.get("steps", []):
             match = pattern.search(step.get("run", ""))
-            if match:
+            if match and step["env"]["VERSION"] == "${{ steps.config.outputs.current-version }}":
                 return match.group(1)
     raise AssertionError(f"no 'git tag -a' step tagging current-version found in {NPM_PUBLISH_WORKFLOW.name}")
 
