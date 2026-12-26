@@ -55,8 +55,54 @@ jobs:
         id: guard
         uses: cuioss/cuioss-organization/.github/actions/release-guard@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
 
-  publish:
+  # Runs the tests, and is given no secret: tests run third-party code, and code that runs in a
+  # job can read every secret of that job. See "Publishing: Builds and Keys in Separate Jobs"
+  # in docs/Workflows.adoc.
+  test:
     needs: [guard]
+    if: needs.guard.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read project.yml configuration
+        id: config
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
+        with:
+          caller-inputs: ${{ toJSON(inputs) }}
+
+      - name: Set up Node.js ${{ steps.config.outputs.npm-node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.config.outputs.npm-node-version }}
+          registry-url: ${{ steps.config.outputs.npm-registry-url || 'https://registry.npmjs.org' }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Stamp version ${{ steps.config.outputs.current-version }}
+        run: npm version ${{ steps.config.outputs.current-version }} --no-git-tag-version --allow-same-version
+
+      - name: Run tests
+        run: npm test
+
+  # This job may publish the package and holds the key of the release App, which may write to
+  # every repository and past every branch rule. So it installs no dependencies, runs no script of
+  # the package and restores no cache, and it needs nothing from `test` but its success: the
+  # package is published as it is checked out.
+  publish:
+    needs: [guard, test]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -95,7 +141,8 @@ jobs:
         with:
           node-version: ${{ steps.config.outputs.npm-node-version }}
           registry-url: ${{ steps.config.outputs.npm-registry-url || 'https://registry.npmjs.org' }}
-          cache: 'npm'
+          # On by default for a package.json that names npm as its package manager
+          package-manager-cache: false
 
       - name: Upgrade npm for OIDC trusted publishing
         # Node 22 bundles npm 10.x, which cannot do OIDC trusted publishing (needs >= 11.5.1).
@@ -105,41 +152,42 @@ jobs:
         # Only bump past 11.x once the accepted Node range is constrained to match.
         run: npm install -g npm@11.19.1
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
       - name: Stamp version ${{ steps.config.outputs.current-version }}
-        run: npm version ${{ steps.config.outputs.current-version }} --no-git-tag-version --allow-same-version
+        run: npm version ${{ steps.config.outputs.current-version }} --no-git-tag-version --allow-same-version --ignore-scripts
 
-      - name: Run tests
-        run: npm test
-
+      # npm refuses to publish a version twice. A repeated job finds it published from this very
+      # commit, and goes on with what is missing.
       - name: Publish to npm (OIDC trusted publishing)
-        run: npm publish --provenance --access public --ignore-scripts
+        run: |
+          if [ "$(npm view ".@$VERSION" gitHead 2> /dev/null)" = "$(git rev-parse HEAD)" ]; then
+            echo "::notice::$VERSION is published already"
+          else
+            npm publish --provenance --access public --ignore-scripts
+          fi
+        env:
+          VERSION: ${{ steps.config.outputs.current-version }}
 
       - name: Configure Git author
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "cuioss-release-bot"
 
-      - name: Commit version stamp and create tag
+      # The branch and the tag are pushed both or neither, and what was merged into the branch in
+      # the meantime stays there: the package is published, so this has to succeed.
+      - name: Push the version stamp and the tag v${{ steps.config.outputs.current-version }}
         run: |
+          if git merge-base --is-ancestor HEAD "refs/tags/v$VERSION^{commit}" 2> /dev/null; then
+            echo "::notice::v$VERSION is pushed already"
+            exit 0
+          fi
           git add package.json package-lock.json
-          git diff --cached --quiet || git commit -m "release: v${{ steps.config.outputs.current-version }}"
-          git tag -a "v${{ steps.config.outputs.current-version }}" -m "Release ${{ steps.config.outputs.current-version }}"
-
-      - name: Push changes
-        uses: ad-m/github-push-action@881a6320fdb16eb5318c5054f31c218aec2b324c # v1.3.0
-        with:
-          github_token: ${{ steps.release-token.outputs.token }}
-          branch: ${{ github.ref_name }}
-
-      - name: Push tag v${{ steps.config.outputs.current-version }}
-        uses: ad-m/github-push-action@881a6320fdb16eb5318c5054f31c218aec2b324c # v1.3.0
-        with:
-          github_token: ${{ steps.release-token.outputs.token }}
-          branch: ${{ github.ref_name }}
-          tags: true
+          git diff --cached --quiet || git commit -m "release: v$VERSION"
+          git tag -a "v$VERSION" -m "Release $VERSION"
+          git fetch origin "refs/heads/$GITHUB_REF_NAME"
+          git merge --no-edit FETCH_HEAD
+          git push --atomic origin "HEAD:refs/heads/$GITHUB_REF_NAME" "refs/tags/v$VERSION"
+        env:
+          VERSION: ${{ steps.config.outputs.current-version }}
 
       - name: Create GitHub Release
         if: ${{ steps.config.outputs.create-github-release == 'true' }}

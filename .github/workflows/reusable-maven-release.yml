@@ -1,9 +1,12 @@
 name: Maven Release (Reusable)
 # Reusable workflow for Maven releases to Maven Central.
 #
-# With project.yml maven-build.deploy-target: github-packages the `release` job prepares,
-# tags and pushes the release but publishes NOTHING: every Maven Central step is skipped
-# and no Sonatype or GPG secret is read. The artifacts are then published from the tag by
+# `build-release` runs Maven without any secret, `release` holds the keys and runs no build
+# tool: see the comments on the two jobs.
+#
+# With project.yml maven-build.deploy-target: github-packages the `release` job tags and
+# pushes the release but publishes NOTHING: every Maven Central step is skipped and no
+# Sonatype or GPG secret is read. The artifacts are then published from the tag by
 # reusable-maven-github-packages-deploy.yml, which the caller invokes from a second job.
 # That split is forced: a GitHub Packages deploy needs `packages: write` on the job's
 # token, and a called workflow can only restrict the caller's token — requesting it here
@@ -59,8 +62,8 @@ on:
       # The four Maven Central secrets are required for a Maven Central release and
       # unused for deploy-target: github-packages, whose callers pass none of them.
       # `required` cannot depend on project.yml, so it is false here; a Maven Central
-      # caller that omits them fails at release:perform (signing, then HTTP 401) —
-      # before anything is pushed, since the push steps come after it.
+      # caller that omits them fails in the `release` job, before anything is published
+      # or pushed.
       OSS_SONATYPE_USERNAME:
         required: false
       OSS_SONATYPE_PASSWORD:
@@ -128,10 +131,162 @@ jobs:
         id: guard
         uses: cuioss/cuioss-organization/.github/actions/release-guard@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
 
-  release:
+  # Builds, tags and stages the release, and is given no secret. A Maven build runs
+  # third-party code, and code that runs in a job can read every secret of that job; so
+  # `release` below, which has the keys, runs no build tool and checks what it gets from
+  # here. The note on build-snapshot in reusable-maven-build.yml has the details, among them
+  # why nothing in this job may so much as compare a secret.
+  build-release:
     needs: [guard]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read project.yml configuration
+        id: config
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
+        with:
+          caller-inputs: ${{ toJSON(inputs) }}
+
+      # No `server-id` and no `gpg-private-key`: Maven neither signs nor uploads here.
+      # Resolving from GitHub Packages is authenticated by the consumer's own committed
+      # settings.xml.
+      - name: Set up JDK ${{ steps.config.outputs.java-version }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ steps.config.outputs.java-version }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Cache npm packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json', '**/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      # The same author as in the `release` job, which refuses commits of any other.
+      - name: Configure Git author
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "cuioss-release-bot"
+
+      # MAVEN_GITHUB_TOKEN carries the workflow token only with project.yml
+      # maven-build.github-token-env: true (a build resolving from a GitHub Packages
+      # registry). The preamble exports it as GITHUB_TOKEN and drops the carrier, so
+      # with the key off Maven starts with exactly the environment it had before the
+      # key existed — in particular not with an EMPTY GITHUB_TOKEN, which an
+      # expression on GITHUB_TOKEN itself would set. See reusable-maven-build.yml.
+      #
+      # MAVEN_ARGS ends the deploy where the keys would be needed: nothing is signed, and
+      # central-publishing-maven-plugin (0.12.0 or later) stages its bundle instead of
+      # uploading it. An environment variable, because it also has to reach the Maven that
+      # release:prepare and release:perform start.
+      #
+      # -Dtag gives the tag the name that `release` pushes, whatever tagNameFormat the POM has.
+      - name: Maven release ${{ steps.config.outputs.current-version }}
+        if: ${{ steps.config.outputs.deploy-target != 'github-packages' }}
+        run: |
+          if [ -n "$MAVEN_GITHUB_TOKEN" ]; then export GITHUB_TOKEN="$MAVEN_GITHUB_TOKEN"; fi
+          unset MAVEN_GITHUB_TOKEN
+          git checkout -b staged-release
+          ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} release:clean release:prepare \
+            -DreleaseVersion=${{ steps.config.outputs.current-version }} \
+            -DdevelopmentVersion=${{ steps.config.outputs.next-version }} \
+            -Dtag=${{ steps.config.outputs.current-version }}
+          # Install SNAPSHOT artifacts to local repo for multi-module site generation
+          ./mvnw -B --no-transfer-progress install -DskipTests
+          ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} site:site site:stage
+          ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} release:perform -DskipTests
+        env:
+          MAVEN_ARGS: -Dgpg.skip=true -DskipUpload=true
+          MAVEN_GITHUB_TOKEN: ${{ steps.config.outputs.github-token-env == 'true' && github.token || '' }}
+
+      # deploy-target: github-packages — the same release, without release:perform.
+      # release:perform is the publish (it checks the tag out and runs `deploy`), and this
+      # job's token cannot write packages (see the header of this file). So the release
+      # is prepared here, tagged and pushed by the `release` job, and the caller's next job
+      # publishes from that tag through reusable-maven-github-packages-deploy.yml.
+      # GITHUB_TOKEN is always set: the registry the artifacts go to is
+      # also the one a build of this repository resolves from, and it never answers
+      # anonymously. An empty profile list yields no -P argument at all rather than a
+      # bare `-P` that would swallow the next goal as a profile name. The site is built
+      # only when it is going to be deployed.
+      - name: Maven release ${{ steps.config.outputs.current-version }} (prepare only, published from the tag)
+        if: ${{ steps.config.outputs.deploy-target == 'github-packages' }}
+        run: |
+          git checkout -b staged-release
+          ./mvnw -B --no-transfer-progress ${{ steps.config.outputs.maven-profiles-release != '' && format('-P{0}', steps.config.outputs.maven-profiles-release) || '' }} release:clean release:prepare \
+            -DreleaseVersion=${{ steps.config.outputs.current-version }} \
+            -DdevelopmentVersion=${{ steps.config.outputs.next-version }} \
+            -Dtag=${{ steps.config.outputs.current-version }}
+          if [ "${{ steps.config.outputs.deploy-site == 'true' }}" = "true" ]; then
+            # Install SNAPSHOT artifacts to local repo for multi-module site generation
+            ./mvnw -B --no-transfer-progress install -DskipTests
+            ./mvnw -B --no-transfer-progress ${{ steps.config.outputs.maven-profiles-release != '' && format('-P{0}', steps.config.outputs.maven-profiles-release) || '' }} site:site site:stage
+          fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # Three things: the two commits release:prepare made, the artifacts as a Maven
+      # repository, and the site.
+      - name: Collect what the release job takes over
+        run: |
+          mkdir "$RUNNER_TEMP/handover"
+          git bundle create "$RUNNER_TEMP/handover/commits.bundle" staged-release "^$GITHUB_SHA"
+          if [ "$DEPLOY_TARGET" != "github-packages" ]; then
+            unzip -q target/checkout/target/central-publishing/central-bundle.zip -d "$RUNNER_TEMP/handover/repository"
+          fi
+          if [ "$DEPLOY_SITE" = "true" ]; then
+            cp -R target/site "$RUNNER_TEMP/handover/site"
+          fi
+        env:
+          DEPLOY_TARGET: ${{ steps.config.outputs.deploy-target }}
+          DEPLOY_SITE: ${{ steps.config.outputs.deploy-site == 'true' }}
+
+      # "Re-run failed jobs" finds this artifact again, for the 30 days in which GitHub allows it.
+      # "Re-run all jobs" does not: GitHub deletes it, and with it the only copy of the commits that
+      # belong to a version that may be published already.
+      - name: Hand the staged release over to the release job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-release
+          path: ${{ runner.temp }}/handover
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  # Checks, signs, publishes and pushes what build-release staged. This job holds the keys: no
+  # build tool, no cache, and nothing that was computed in build-release, whose outputs a
+  # compromised build controls.
+  #
+  # The first irrevocable step is the publication. Before it, the commits are verified and the
+  # push is tried out. That finds a conflict and a missing permission, but not a ruleset that the
+  # release App may not bypass. All steps can be repeated, so after a failure "Re-run failed
+  # jobs" finishes the release. "Re-run all jobs" does not, see the upload above.
+  release:
+    needs: [guard, build-release]
+    if: needs.guard.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    # One after the other: release-commits.py refuses to go on after a later release, and nothing
+    # may overtake this job once it has looked for one.
+    concurrency:
+      group: reusable-maven-release
+      queue: max
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:
@@ -169,165 +324,82 @@ jobs:
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
-      # deploy-target: github-packages — nothing is published by this job, so the JDK is
-      # set up without a server and without a GPG key. Resolving from the registry is
-      # authenticated by the consumer's own committed settings.xml.
-      - name: Set up JDK ${{ steps.config.outputs.java-version }} (no publishing)
-        if: ${{ steps.config.outputs.deploy-target == 'github-packages' }}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      # Checked out into a subdirectory, AFTER the consumer checkout above, which clears the
+      # workspace. This ref selects which revision of workflow-scripts/ executes, so it is
+      # an executed reference exactly like a `uses:` pin — do not hand-edit it
+      # out of step with the `uses:` refs above. The release job's pre-tag pass
+      # rewrites it to the commit being tagged, and check-internal-pinning.py
+      # fails the release if it ever disagrees with its siblings.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          java-version: ${{ steps.config.outputs.java-version }}
-          distribution: 'temurin'
-          cache: maven
+          repository: cuioss/cuioss-organization
+          ref: 1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
+          sparse-checkout: workflow-scripts
+          path: .cuioss-organization
 
-      # The four secrets are `required: false` so that a github-packages caller can pass none.
-      # A Maven Central release needs all of them: without this check a caller that omits one
-      # would get as far as release:perform before failing, with the release prepared.
-      - name: Require the Maven Central publishing secrets
-        if: ${{ steps.config.outputs.deploy-target != 'github-packages' }}
-        env:
-          HAS_OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME != '' }}
-          HAS_OSS_SONATYPE_PASSWORD: ${{ secrets.OSS_SONATYPE_PASSWORD != '' }}
-          HAS_GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
-          HAS_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE != '' }}
-        run: |
-          missing=()
-          [ "$HAS_OSS_SONATYPE_USERNAME" = "true" ] || missing+=("OSS_SONATYPE_USERNAME")
-          [ "$HAS_OSS_SONATYPE_PASSWORD" = "true" ] || missing+=("OSS_SONATYPE_PASSWORD")
-          [ "$HAS_GPG_PRIVATE_KEY" = "true" ] || missing+=("GPG_PRIVATE_KEY")
-          [ "$HAS_GPG_PASSPHRASE" = "true" ] || missing+=("GPG_PASSPHRASE")
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::a Maven Central release needs the secrets ${missing[*]} — pass them from the caller, or set maven-build.deploy-target: github-packages in project.yml"
-            exit 1
-          fi
-
-      - name: Set up JDK ${{ steps.config.outputs.java-version }}
-        if: ${{ steps.config.outputs.deploy-target != 'github-packages' }}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: ${{ steps.config.outputs.java-version }}
-          distribution: 'temurin'
-          server-id: central
-          server-username: MAVEN_USERNAME
-          server-password: MAVEN_PASSWORD
-          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-          gpg-passphrase: MAVEN_GPG_PASSPHRASE
-          cache: maven
-
-      # Maven 3.10.0 sends a settings.xml server's credentials only to origins associated
-      # with that server id, and the id `central` is associated with
-      # https://repo.maven.apache.org alone. setup-java writes the server without
-      # <repositoryOrigins> and has no input for it, so without this step the Sonatype
-      # credentials are never sent to central.sonatype.com and the deploy fails with
-      # HTTP 401 ("Not using credentials of server 'central'"). Maven 3.9.x does not know
-      # the element: it logs "Unrecognised tag: 'repositoryOrigins'" and carries on.
-      # Fails closed: a settings.xml without exactly one `central` server is an error,
-      # not a silent no-op, because the no-op is the 401 this step exists to prevent.
-      # Its `if:` is the one of the setup-java step it patches, and must stay that: the
-      # step runs whenever the `central` server is written, and only then.
-      - name: Declare central.sonatype.com as an origin of the central server
-        if: ${{ steps.config.outputs.deploy-target != 'github-packages' }}
-        run: |
-          python3 - <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          settings = Path.home() / ".m2" / "settings.xml"
-          origins = (
-              "  <repositoryOrigins>\n"
-              "        <repositoryOrigin>https://central.sonatype.com</repositoryOrigin>\n"
-              "      </repositoryOrigins>\n"
-              "    "
-          )
-          text = settings.read_text(encoding="utf-8")
-          if "<repositoryOrigin>https://central.sonatype.com</repositoryOrigin>" in text:
-              print(f"{settings} already declares https://central.sonatype.com as a repository origin")
-              sys.exit(0)
-          patched, count = re.subn(
-              r"(<server>\s*<id>central</id>.*?)(</server>)",
-              lambda match: match.group(1) + origins + match.group(2),
-              text,
-              flags=re.DOTALL,
-          )
-          if count != 1:
-              sys.exit(f"::error::expected exactly one 'central' server in {settings}, found {count}")
-          settings.write_text(patched, encoding="utf-8")
-          print(f"Declared https://central.sonatype.com as a repository origin of server 'central' in {settings}")
-          PY
-
-      - name: Cache npm packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json', '**/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
-
+      # The author the commits of build-release must have, and the one of the tag.
       - name: Configure Git author
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "cuioss-release-bot"
 
-      # MAVEN_GITHUB_TOKEN carries the workflow token only with project.yml
-      # maven-build.github-token-env: true (a build resolving from a GitHub Packages
-      # registry). The preamble exports it as GITHUB_TOKEN and drops the carrier, so
-      # with the key off Maven starts with exactly the environment it had before the
-      # key existed — in particular not with an EMPTY GITHUB_TOKEN, which an
-      # expression on GITHUB_TOKEN itself would set. See reusable-maven-build.yml.
-      - name: Maven release ${{ steps.config.outputs.current-version }}
+      # Outside the workspace: staged files never lie among the files of a checkout.
+      - name: Take over the staged release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged-release
+          path: ${{ runner.temp }}/handover
+
+      # The release App's token may push past every branch rule, so what it pushes is limited
+      # to what a Maven release changes: versions in POMs. See release-commits.py.
+      - name: Verify the release commits
+        id: commits
+        run: |
+          python3 .cuioss-organization/workflow-scripts/release-commits.py verify \
+            --handover "$RUNNER_TEMP/handover" --version "$VERSION" --next-version "$NEXT_VERSION" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION: ${{ steps.config.outputs.current-version }}
+          NEXT_VERSION: ${{ steps.config.outputs.next-version }}
+
+      - name: Check that the release can be pushed
+        run: |
+          python3 .cuioss-organization/workflow-scripts/release-commits.py push \
+            --branch "$GITHUB_REF_NAME" --version "$VERSION" --dry-run
+        env:
+          VERSION: ${{ steps.config.outputs.current-version }}
+
+      # The four secrets are `required: false` so that a github-packages caller can pass none.
+      # A Maven Central release needs all of them; the script names those that are missing.
+      - name: Sign and publish ${{ steps.config.outputs.current-version }} to Maven Central
         if: ${{ steps.config.outputs.deploy-target != 'github-packages' }}
         run: |
-          if [ -n "$MAVEN_GITHUB_TOKEN" ]; then export GITHUB_TOKEN="$MAVEN_GITHUB_TOKEN"; fi
-          unset MAVEN_GITHUB_TOKEN
-          git checkout -b release
-          ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} release:clean release:prepare \
-            -DreleaseVersion=${{ steps.config.outputs.current-version }} \
-            -DdevelopmentVersion=${{ steps.config.outputs.next-version }}
-          # Install SNAPSHOT artifacts to local repo for multi-module site generation
-          ./mvnw -B --no-transfer-progress install -DskipTests
-          ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} site:site site:stage
-          git checkout ${{ github.ref_name }}
-          git rebase release
-          ./mvnw -B --no-transfer-progress -P${{ steps.config.outputs.maven-profiles-release }} release:perform -DskipTests
+          python3 .cuioss-organization/workflow-scripts/publish-maven-central.py release \
+            --staged "$RUNNER_TEMP/handover/repository" --revision "$REVISION" --version "$VERSION"
         env:
-          MAVEN_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
-          MAVEN_PASSWORD: ${{ secrets.OSS_SONATYPE_PASSWORD }}
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-          MAVEN_GITHUB_TOKEN: ${{ steps.config.outputs.github-token-env == 'true' && github.token || '' }}
+          REVISION: ${{ steps.commits.outputs.release-commit }}
+          VERSION: ${{ steps.config.outputs.current-version }}
+          OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
+          OSS_SONATYPE_PASSWORD: ${{ secrets.OSS_SONATYPE_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
-      # deploy-target: github-packages — the same release, without release:perform.
-      # release:perform is the publish (it checks the tag out and runs `deploy`), and this
-      # job's token cannot write packages (see the header of this file). So the release
-      # is prepared, tagged and pushed here, and the caller's next job publishes from that
-      # tag through reusable-maven-github-packages-deploy.yml. No Sonatype or GPG secret
-      # reaches this step. GITHUB_TOKEN is always set: the registry the artifacts go to is
-      # also the one a build of this repository resolves from, and it never answers
-      # anonymously. An empty profile list yields no -P argument at all rather than a
-      # bare `-P` that would swallow the next goal as a profile name. The site is built
-      # only when it is going to be deployed.
-      - name: Maven release ${{ steps.config.outputs.current-version }} (prepare only, published from the tag)
-        if: ${{ steps.config.outputs.deploy-target == 'github-packages' }}
+      # Before the site: a release that is published has to be tagged, whatever becomes of its
+      # site, and the site action points `origin` to the site's repository.
+      - name: Push the release commits and the tag ${{ steps.config.outputs.current-version }}
         run: |
-          git checkout -b release
-          ./mvnw -B --no-transfer-progress ${{ steps.config.outputs.maven-profiles-release != '' && format('-P{0}', steps.config.outputs.maven-profiles-release) || '' }} release:clean release:prepare \
-            -DreleaseVersion=${{ steps.config.outputs.current-version }} \
-            -DdevelopmentVersion=${{ steps.config.outputs.next-version }}
-          if [ "${{ steps.config.outputs.deploy-site == 'true' }}" = "true" ]; then
-            # Install SNAPSHOT artifacts to local repo for multi-module site generation
-            ./mvnw -B --no-transfer-progress install -DskipTests
-            ./mvnw -B --no-transfer-progress ${{ steps.config.outputs.maven-profiles-release != '' && format('-P{0}', steps.config.outputs.maven-profiles-release) || '' }} site:site site:stage
-          fi
-          git checkout ${{ github.ref_name }}
-          git rebase release
+          python3 .cuioss-organization/workflow-scripts/release-commits.py push \
+            --branch "$GITHUB_REF_NAME" --version "$VERSION"
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.config.outputs.current-version }}
 
+      # All repositories publish on the same website. `force` is on by default and would discard
+      # what another one has pushed since the action fetched the website. Without it the step
+      # fails in that case, and a re-run repairs it.
       - name: Deploy Maven Site
         if: ${{ steps.config.outputs.deploy-site == 'true' }}
         uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
         with:
-          folder: target/site
+          folder: ${{ runner.temp }}/handover/site
           repository-name: cuioss/cuioss.github.io
           target-folder: ${{ steps.config.outputs.pages-reference }}
           # The action deletes everything in the target folder that the site does not contain. Two
@@ -339,22 +411,8 @@ jobs:
             /benchmarks/***
             /*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]/***
           branch: main
+          force: false
           token: ${{ steps.release-token.outputs.token }}
-
-      - name: Push changes
-        uses: ad-m/github-push-action@881a6320fdb16eb5318c5054f31c218aec2b324c # v1.3.0
-        with:
-          github_token: ${{ steps.release-token.outputs.token }}
-          branch: ${{ github.ref_name }}
-          force: true
-
-      - name: Push tag ${{ steps.config.outputs.current-version }}
-        uses: ad-m/github-push-action@881a6320fdb16eb5318c5054f31c218aec2b324c # v1.3.0
-        with:
-          github_token: ${{ steps.release-token.outputs.token }}
-          branch: ${{ github.ref_name }}
-          tags: true
-          force: true
 
       - name: Create GitHub Release
         if: ${{ steps.config.outputs.create-github-release == 'true' }}
