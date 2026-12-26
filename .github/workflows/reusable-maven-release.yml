@@ -281,6 +281,12 @@ jobs:
     needs: [guard, build-release]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
+    # One after the other: release-commits.py refuses to go on after a later release, and nothing
+    # may overtake this job once it has looked for one.
+    concurrency:
+      group: reusable-maven-release
+      queue: max
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:

@@ -453,15 +453,26 @@ def test_a_long_text_counts_as_one(release):
     assert changes == [("project/version", "1.2-SNAPSHOT", "1.2")]
 
 
-@pytest.mark.parametrize(("tag", "code"), [("1.3", 1), ("stubs-published", 0)])
-def test_a_release_is_not_repeated_after_a_later_one(release, tag, code):
+@pytest.mark.parametrize("pushed", [True, False])
+def test_a_release_is_not_repeated_after_a_later_one(release, pushed):
     """What follows the push would put the older site in place, and the older version into the consumers."""
-    assert release.prepare().verify() == 0 and release.push() == 0, release.err
-    git(release.origin, "tag", tag, release.merge_to_main({"README.adoc": "later\n"}))
+    assert release.prepare().verify() == 0, release.err
+    if pushed:
+        assert release.push() == 0, release.err
+    git(release.origin, "tag", "1.3", release.merge_to_main({"README.adoc": "later\n"}))
     git(release.keys, "fetch", "--quiet", "--tags", "origin")
 
-    assert release.verify() == code
-    assert ("1.3 has been released in the meantime" in release.err) is bool(code)
+    assert release.verify() == 1
+    assert release.err.startswith("::error::1.3 has been released in the meantime")
+
+
+def test_other_tags_do_not_stop_a_release(release):
+    """Neither the one of the release before, nor one that is no version."""
+    git(release.origin, "tag", "1.1", "main")
+    git(release.origin, "tag", "stubs-published", release.merge_to_main({"README.adoc": "later\n"}))
+    git(release.keys, "fetch", "--quiet", "--tags", "origin")
+
+    assert release.prepare().verify() == 0, release.err
 
 
 # ---- The push -------------------------------------------------------------------------------

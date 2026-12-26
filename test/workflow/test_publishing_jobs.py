@@ -278,6 +278,13 @@ def test_the_build_commits_on_the_branch_the_script_expects():
     assert any(f'/commits.bundle" {branch} "^$GITHUB_SHA"' in command for command in commands)
 
 
+def test_releases_of_a_repository_run_one_after_the_other():
+    """Otherwise a later one could overtake this one after release-commits.py has looked for it."""
+    concurrency = _load(RELEASE)["jobs"]["release"]["concurrency"]
+    assert "${{" not in concurrency["group"], "one group for all branches and versions"
+    assert (concurrency["queue"], concurrency["cancel-in-progress"]) == ("max", False), "none may be cancelled"
+
+
 def test_the_staged_release_is_there_as_long_as_the_job_can_be_repeated():
     """GitHub allows to re-run failed jobs for 30 days. Nothing else completes a release."""
     steps = _load(RELEASE)["jobs"]["build-release"]["steps"]

@@ -115,7 +115,10 @@ def pom_changes(before: str, after: str, where: str) -> list[tuple[str, str, str
     """The texts that differ, as (path, old, new). Any other difference is an error."""
     old, new = (_content(pom, where) for pom in (before, after))
     if [entry[:2] for entry in old] != [entry[:2] for entry in new]:
-        raise ReleaseError(f"{where}: the release changes the structure of the POM")
+        raise ReleaseError(
+            f"{where}: the release changes the structure of the POM. If that is the release plugin adding <scm> or "
+            "its <tag>, write them into the POM first"
+        )
     changes = [(path, kind, a, b) for (path, kind, a), (_, _, b) in zip(old, new, strict=True) if a != b]
     for path, kind, a, b in changes:
         if kind != "text":
@@ -158,6 +161,20 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
         raise ReleaseError(f"commit {commit} has the version {actual} instead of {target}")
 
 
+def require_no_later_release(repository: Path, base: str, version: str) -> None:
+    """Refuse to release `version` from `base` when another version has been released on top of it.
+
+    A repeated job, or one that was overtaken, would set the site and the consumers back.
+    """
+    tags = git(repository, "tag", "--contains", base, "--no-merged", base, "--list", "[0-9]*").split()
+    later = sorted(set(tags) - {version})
+    if later:
+        raise ReleaseError(
+            f"{', '.join(later)} has been released in the meantime. Going on with {version} would set the site and "
+            "the consumers back to it"
+        )
+
+
 def verify(repository: Path, handover: Path, version: str, next_version: str) -> None:
     """Take over the release commits from the build's bundle and tag the release."""
     require_plain_files(handover)
@@ -165,6 +182,7 @@ def verify(repository: Path, handover: Path, version: str, next_version: str) ->
     if not bundle.is_file() or not bundle.read_bytes().startswith(BUNDLE_SIGNATURES):
         raise ReleaseError(f"the build handed over no Git bundle {BUNDLE}")
     base = git(repository, "rev-parse", "HEAD").strip()
+    require_no_later_release(repository, base, version)
     fetch = ("-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-tags")
     git(repository, *fetch, str(bundle), f"+refs/heads/{BUILD_BRANCH}:{VERIFIED_HEAD}")
     head = git(repository, "rev-parse", VERIFIED_HEAD).strip()
@@ -191,12 +209,6 @@ def _verify_history(repository: Path, base: str, head: str, version: str, next_v
             raise ReleaseError(f"commit {commit} is not one of the maven-release-plugin: {actual!r}")
         verify_commit(repository, base, commit, target, version)
 
-    later = set(git(repository, "tag", "--contains", release, "--list", "[0-9]*").split()) - {version}
-    if later:
-        raise ReleaseError(
-            f"{', '.join(sorted(later))} has been released in the meantime. Going on with {version} would set the "
-            "site and the consumers back to it"
-        )
     tag = f"refs/tags/{version}"
     if not git(repository, "for-each-ref", tag):
         git(

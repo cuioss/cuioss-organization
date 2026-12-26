@@ -638,7 +638,8 @@ job fails, because it has no credentials to upload with. The publishing job then
   written out there or inherited: an expression like `${revision}` is refused;
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
-  versions in POMs, and creates the tag itself (`release-commits.py`).
+  versions in POMs, and creates the tag itself (`release-commits.py`). The root POM needs an `<scm>`
+  with a `<tag>` for that, because the release plugin adds what is missing.
 
 A module may be missing if the POMs say so: with the property `skipPublishing` in its own POM or in one
 above it, or by naming it in `excludeArtifacts` of the `central-publishing-maven-plugin`. A module that
@@ -1029,8 +1030,10 @@ that wait for the release run after it. If the publication itself had gone throu
 is available on Maven Central: before that, the artifacts are uploaded a second time, and Central refuses
 them.
 
-If a later version has been released in the meantime, the job refuses to go on, because the site and
-the consumers would fall back to the older one.
+**Releases of a repository run one after the other**, each `release` job waits for the one before it. If
+a later version has been released in the meantime, the job refuses to go on, because the site and the
+consumers would fall back to the older one. When the older version is published by then but not tagged,
+it has to be tagged by hand, on its commit in `commits.bundle`.
 
 CAUTION: Do not use "Re-run all jobs" once the `release` job has started. GitHub deletes the staged
 release then, and with it the only copy of the commits that belong to a published version. The new
