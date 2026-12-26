@@ -30,7 +30,6 @@ consumers:
   - git-document-repository
   - nifi-extensions
   - plan-marshall
-  - plan-marshall/plan-marshall-documentation
   - plan-marshall/plan-marshall-mcp
   - plan-marshall/pm-mcp-clients
   - plan-marshall/pm-mcp-core
