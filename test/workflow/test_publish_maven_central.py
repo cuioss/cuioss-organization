@@ -264,9 +264,19 @@ class TestStagedArtifacts:
         with pytest.raises(mod.PublishError, match="staged nothing"):
             mod.staged_artifacts(stage(tmp_path, ".index"), [APP])
 
-    def test_refuses_a_module_without_pom(self, mod, tmp_path):
+    @pytest.mark.parametrize("optional", [False, True])
+    def test_refuses_a_module_without_pom(self, mod, tmp_path, optional):
         with pytest.raises(mod.PublishError, match="no POM for de.cuioss:app:1.0"):
-            mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.jar"), [APP])
+            mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.jar"), [APP._replace(optional=optional)])
+
+    def test_refuses_an_incomplete_handover(self, mod, tmp_path):
+        with pytest.raises(mod.PublishError, match="no POM for de.cuioss.other:app-extra:1.0 .* skipPublishing"):
+            mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom"), [APP, OTHER])
+
+    def test_a_module_that_is_not_published_may_be_missing(self, mod, tmp_path):
+        modules = [APP, OTHER._replace(optional=True)]
+
+        assert list(mod.staged_artifacts(stage(tmp_path, f"{APP_FILES}.pom"), modules)) == [APP]
 
 
 # ---- Signatures -----------------------------------------------------------------------------
@@ -604,6 +614,12 @@ class TestPublishRelease:
         assert release() == 1
         assert "instead of a deployment id" in (error := capsys.readouterr().err)
         assert error.count("\n") == 1
+
+    def test_uploads_nothing_at_all_when_a_module_is_missing(self, central, secrets, release, staged):
+        shutil.rmtree(staged / "de/cuioss/app")
+
+        assert release() == 1
+        assert central.requests == []
 
     @pytest.mark.parametrize("version", ["1.1", "1.0-SNAPSHOT"])
     def test_publishes_no_other_version_than_the_requested_one(self, central, secrets, release, version):

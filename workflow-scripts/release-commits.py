@@ -9,14 +9,16 @@ what the maven-release-plugin does to a repository and nothing else.
 * There are two commits on top of the released one, "prepare release" and "prepare for next
   development iteration", with the messages and the author the plugin gives them.
 * They change nothing but the POMs of the reactor, and in those nothing but the project's
-  version, the SCM tag, the output timestamp and properties that hold the version.
+  version, the SCM tag, the output timestamp and properties that hold the project's version or
+  its last release. Everything else has to stay as it is, comments and white space included.
 
 The tag is created here and not handed over.
 
 `push` puts both commits and the tag on the remote, or neither. It never overwrites the
 branch: what was merged while the release was being built is merged with the release.
-Run it with --dry-run before publishing, so that a push that cannot work stops the release
-while nothing has been published yet. Both commands can be repeated after a failure.
+Run it with --dry-run before publishing, so that a conflict or a missing permission stops the
+release while nothing has been published yet. A ruleset that refuses the push is found by the
+real push only. Both commands can be repeated after a failure.
 
 Usage:
     ./release-commits.py verify --handover DIR --version 1.2.0 --next-version 1.3.0-SNAPSHOT
@@ -24,6 +26,7 @@ Usage:
 """
 
 import argparse
+import io
 import re
 import stat
 import subprocess
@@ -41,6 +44,10 @@ BUNDLE = "commits.bundle"
 # The verified head of the release, for `push` to find.
 VERIFIED_HEAD = "refs/release/head"
 
+# The maven-release-plugin shortens gaps inside of tags when it rewrites a POM.
+TAG = re.compile(r"<[^!][^>]*>")
+GAP = re.compile(r"\s{2,}", re.ASCII)
+
 PROPERTY = re.compile(r"project/(?:profiles/profile/)?properties/(?P<name>[^/]+)")
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z|\d+")
 
@@ -55,46 +62,62 @@ class ReleaseError(Exception):
 
 
 def require_plain_files(directory: Path) -> None:
-    """Refuse links and special files: later steps would follow them out of the directory."""
+    """Refuse links, special files and what configures Git.
+
+    Later steps would follow a link out of the directory, and commit the site to the website.
+    """
     for path in directory.rglob("*"):
         mode = path.lstat().st_mode
-        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)) or path.name.lower().startswith(".git"):
             name = path.relative_to(directory).as_posix()
-            raise ReleaseError(f"the build handed over {name!r}, which is not a plain file")
+            raise ReleaseError(f"the build handed over {name!r}, which is a link, a special file or one of Git")
 
 
-def _content(element: ET.Element, path: str = "") -> Iterator[tuple[str, str, str]]:
-    """Everything a POM says, in order. Comments and white space do not count."""
-    path = f"{path}/{element.tag.rsplit('}', 1)[-1]}".lstrip("/")
-    yield path, "element", element.tag
-    for name, value in sorted(element.attrib.items()):
-        yield path, f"attribute {name}", " ".join(value.split())
-    yield path, "text", " ".join((element.text or "").split())
-    for child in element:
-        yield from _content(child, path)
-        yield path, "text", " ".join((child.tail or "").split())
+def _content(pom: str, where: str) -> Iterator[tuple[str, str, str]]:
+    """Everything there is in a POM, in order. Only the formatting of the tags does not count."""
+    parse_pom(pom, where)
+    text = TAG.sub(lambda tag: GAP.sub(" ", tag[0]), pom.replace("\r\n", "\n"))
+    path: list[str] = []
+    # All events first: the text of an element is complete when its end has been read.
+    for event, node in list(ET.iterparse(io.StringIO(text), ("start", "end", "comment", "pi"))):
+        if event == "start":
+            path.append(node.tag.rsplit("}", 1)[-1])
+            yield "/".join(path), "element", node.tag
+            for name, value in sorted(node.items()):
+                yield "/".join(path), f"attribute {name}", value
+            yield "/".join(path), "text", node.text or ""
+        elif event == "end":
+            path.pop()
+            yield "/".join(path), "text", node.tail or ""
+        else:
+            yield "/".join(path), "comment" if event == "comment" else "instruction", node.text or ""
 
 
 def pom_changes(before: str, after: str, where: str) -> list[tuple[str, str, str]]:
     """The texts that differ, as (path, old, new). Any other difference is an error."""
-    old, new = (list(_content(parse_pom(text, where))) for text in (before, after))
+    old, new = (list(_content(pom, where)) for pom in (before, after))
     if [entry[:2] for entry in old] != [entry[:2] for entry in new]:
         raise ReleaseError(f"{where}: the release changes the structure of the POM")
     changes = [(path, kind, a, b) for (path, kind, a), (_, _, b) in zip(old, new, strict=True) if a != b]
-    if any(kind != "text" for _, kind, _, _ in changes):
-        raise ReleaseError(f"{where}: the release changes an element or an attribute of the POM")
+    for path, kind, a, b in changes:
+        if kind != "text":
+            raise ReleaseError(
+                f"{where}: the release changes the {kind} in {path or 'the document'} from {a!r} to {b!r}"
+            )
     return [(path, a, b) for path, _, a, b in changes]
 
 
-def _is_release_change(path: str, old: str, new: str, development: str, target: str, version: str) -> bool:
+def _is_release_change(
+    path: str, old: str, new: str, development: str, target: str, version: str, released: set[str]
+) -> bool:
     """Whether the maven-release-plugin makes this change when it takes a POM from `development` to `target`."""
     if path == "project/scm/tag":
         return target == version and new == version
     found = PROPERTY.fullmatch(path)
     if found and found["name"].endswith("outputTimestamp"):
         return bool(TIMESTAMP.fullmatch(new))
-    if found and new == version:
-        return True  # cuioss-parent-pom records the released version in a property
+    if found and old in released:
+        return new == version  # cuioss-parent-pom records its last release in a property
     return bool(found or path.endswith("/version")) and old == development and new == target
 
 
@@ -102,6 +125,7 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
     """Accept a commit that takes the reactor of `base` to the version `target` and does nothing else."""
     modules = reactor_modules(repository, base)
     poms = {module.pom for module in modules}
+    released = set(git(repository, "tag", "--list").splitlines())
     fields = git(repository, "diff-tree", "-r", "-z", base, commit).split("\0")
     for change, path in zip(fields[::2], fields[1::2], strict=False):
         old_mode, new_mode, _, _, status = change.split()
@@ -109,7 +133,7 @@ def verify_commit(repository: Path, base: str, commit: str, target: str, version
             raise ReleaseError(f"commit {commit} changes {path!r}, and a release changes nothing but POMs")
         before, after = (git(repository, "show", f"{revision}:{path}") for revision in (base, commit))
         for element, old, new in pom_changes(before, after, path):
-            if not _is_release_change(element, old, new, modules[0].version, target, version):
+            if not _is_release_change(element, old, new, modules[0].version, target, version, released):
                 raise ReleaseError(f"commit {commit} changes {element} in {path} from {old!r} to {new!r}")
     actual = reactor_modules(repository, commit)[0].version
     if actual != target:

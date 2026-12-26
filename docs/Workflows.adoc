@@ -633,11 +633,15 @@ job fails, because it has no credentials to upload with. The publishing job then
 `gpg` and two scripts. It:
 
 * reads the modules and their version from the POMs of its own checkout, and publishes nothing at
-  all if a single staged file is not an artifact of one of these modules at this version
-  (`publish-maven-central.py`);
+  all if a single staged file is not an artifact of one of these modules at this version, or if one
+  of the modules is missing (`publish-maven-central.py`);
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
   versions in POMs, and creates the tag itself (`release-commits.py`).
+
+A module may be missing if the POMs say so: with the property `skipPublishing` in its own POM or in one
+above it, or by naming it in `excludeArtifacts` of the `central-publishing-maven-plugin`. A module that
+only a profile adds may be missing, too. `maven.deploy.skip` has no effect on that plugin.
 
 **Test reports and npm.** `deploy-reports` takes the report over as an artifact, and publishes it only
 if its name is one the report action gives and it consists of plain files. `publish` takes over
@@ -1001,8 +1005,8 @@ published or pushed.
 . `build-release` runs `release:prepare`, builds the site, and stages the artifacts with
   `release:perform`. It has no credential and pushes nothing, see <<publishing_jobs>>.
 . `release` verifies the commits, tries out the push, signs and publishes the artifacts, pushes the
-  commits and the tag, deploys the site, and creates the GitHub release — in this order, so that
-  whatever can be found wrong is found before the publication, which cannot be undone.
+  commits and the tag, deploys the site, and creates the GitHub release — in this order, because the
+  publication cannot be undone.
 . `wait-for-maven-central` and `propagate-to-consumers` take the new version to the consumers.
 
 **The tag is named after the version**, `1.2.0`, in every repository. A `tagNameFormat` in the POM has
@@ -1014,11 +1018,17 @@ stops before it publishes anything. Only a conflict that arises during the publi
 resolved by hand: the version is published then, but neither pushed nor tagged. Its commits are in
 the workflow artifact `staged-release`, as the branch `release` in `commits.bundle`.
 
-**A failed `release` job can be repeated** with "Re-run failed jobs", as long as the staged release
-is kept (seven days). What has been done is recognised and not done again. If the publication itself
-had gone through, wait until the version is available on Maven Central: before that, the artifacts
-are uploaded a second time, and Central refuses them. "Re-run all jobs" is no substitute. It makes
-new commits, which are refused once the version is tagged.
+**A failed `release` job can be repeated** with "Re-run failed jobs", for the 30 days GitHub allows it
+and the staged release is kept. What has been done is recognised and not done again. Jobs of the caller
+that wait for the release run after it. If the publication itself had gone through, wait until the version
+is available on Maven Central: before that, the artifacts are uploaded a second time, and Central refuses
+them. "Re-run all jobs" is no substitute. It makes new commits, which are refused once the version is
+tagged.
+
+**A push that is refused with `GH013`** means that a ruleset of the branch does not let the release App
+bypass it. The trial push cannot find that, because GitHub applies rulesets to real pushes only, so the
+version is published by then. Add the App to the bypass list of the ruleset, see
+xref:cuioss-release-bot.adoc#_repository_setup[Repository Setup], and use "Re-run failed jobs".
 
 === Releasing to GitHub Packages
 
@@ -1063,7 +1073,8 @@ Three consequences of the split:
 * **The tag exists before the artifacts do.** In a Maven Central release the publication comes
   first and the push follows. Here a failed `publish` job leaves a tagged, unpublished release; it
   is repaired by re-running that job, not by releasing again — the release guard refuses a version
-  that is already tagged.
+  that is already tagged. If the `release` job itself fails after its push, at the site, `publish`
+  does not start. "Re-run failed jobs" goes on with both.
 * **A release version is deployed once.** The registry refuses a second deploy of the same version
   with HTTP 409. A `publish` job that failed part-way through a multi-module reactor cannot simply
   be re-run: the modules already published are refused. Delete those package versions first.

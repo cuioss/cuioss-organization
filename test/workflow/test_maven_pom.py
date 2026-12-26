@@ -61,7 +61,7 @@ def test_finds_every_module_with_its_coordinates(repository):
         Module("pom.xml", "de.cuioss", "app-parent", "1.2-SNAPSHOT"),
         Module("core/pom.xml", "de.cuioss", "core", "1.2-SNAPSHOT"),
         Module("tools/cli-pom.xml", "de.cuioss", "cli", "1.2-SNAPSHOT"),
-        Module("extra/pom.xml", "de.cuioss", "extra", "1.2-SNAPSHOT"),
+        Module("extra/pom.xml", "de.cuioss", "extra", "1.2-SNAPSHOT", optional=True),
         Module("core-api/pom.xml", "de.cuioss.api", "core-api", "1.2-SNAPSHOT"),
     ]
 
@@ -86,6 +86,34 @@ def test_a_module_listed_twice_is_reported_once(repository):
     )
 
     assert len(reactor_modules(repository)) == 5
+
+
+PLUGIN = (
+    "<build><plugins><plugin><artifactId>central-publishing-maven-plugin</artifactId>"
+    "<configuration>{}</configuration></plugin></plugins></build>"
+)
+
+
+@pytest.mark.parametrize(
+    ("pom", "content", "optional"),
+    [
+        ("core/pom.xml", "<properties><skipPublishing>true</skipPublishing></properties>", {"core", "core-api"}),
+        ("core/pom.xml", PLUGIN.format("<skipPublishing> true </skipPublishing>"), {"core", "core-api"}),
+        ("core/pom.xml", "<properties><skipPublishing>false</skipPublishing></properties>", set()),
+        ("core/pom.xml", "<properties><maven.deploy.skip>true</maven.deploy.skip></properties>", set()),
+        (
+            "pom.xml",
+            PLUGIN.format("<excludeArtifacts><artifact>cli</artifact><artifact>core-api</artifact></excludeArtifacts>"),
+            {"cli", "core-api"},
+        ),
+    ],
+    ids=["property", "configuration", "false", "another-plugin", "excluded-by-the-root"],
+)
+def test_knows_which_modules_are_not_published(repository, pom, content, optional):
+    commit(repository, {pom: (repository / pom).read_text().replace("</project>", f"{content}</project>")})
+
+    found = {module.artifact_id for module in reactor_modules(repository) if module.optional}
+    assert found == {"extra", *optional}, "the one in a profile always is"
 
 
 def test_directory_is_the_one_of_a_maven_repository():

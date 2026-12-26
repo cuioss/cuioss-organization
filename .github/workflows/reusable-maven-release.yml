@@ -258,7 +258,8 @@ jobs:
           DEPLOY_SITE: ${{ steps.config.outputs.deploy-site == 'true' }}
 
       # `overwrite` is for a re-run of the whole workflow, which builds anew. A re-run of the
-      # release job alone finds the artifact of the first attempt, as long as it is kept.
+      # release job alone finds the artifact of the first attempt: it is kept for the 30 days in
+      # which GitHub allows a re-run.
       - name: Hand the staged release over to the release job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -267,15 +268,16 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
-          retention-days: 7
+          retention-days: 30
 
   # Checks, signs, publishes and pushes what build-release staged. This job holds the keys: no
   # build tool, no cache, and nothing that was computed in build-release, whose outputs a
   # compromised build controls.
   #
-  # Everything that can be found wrong is found before the first irrevocable step, which is
-  # the publication: the commits are verified and the push is tried out. All steps can be
-  # repeated, so after a failure - of the site, say - "Re-run failed jobs" finishes the release.
+  # The first irrevocable step is the publication. Before it, the commits are verified and the
+  # push is tried out. That finds a conflict and a missing permission, but not a ruleset that the
+  # release App may not bypass. All steps can be repeated, so after a failure "Re-run failed
+  # jobs" finishes the release.
   release:
     needs: [guard, build-release]
     if: needs.guard.outputs.proceed == 'true'

@@ -13,6 +13,8 @@ treated that way:
 * A file is published only as an artifact of a module of this repository, at the version
   this commit has. Both are read from the POMs of the job's own checkout. Anything else in
   the staged directory is an error, and then nothing is uploaded at all.
+* A module without staged files is an error as well, unless the POMs leave it out. It would be
+  missing from a publication that cannot be repeated.
 * Checksums and signatures are made here; a signature that was staged is an error.
 * The addresses are constants below and a redirect is an error, so the credentials go to
   central.sonatype.com or nowhere.
@@ -91,11 +93,12 @@ class Upload(NamedTuple):
 # ---- What may be published ------------------------------------------------------------------
 
 
-def staged_artifacts(staged: Path, modules: Iterable[Module]) -> dict[Module, dict[str, Path]]:
+def staged_artifacts(staged: Path, modules: list[Module]) -> dict[Module, dict[str, Path]]:
     """Map every module to its staged files, by what follows <artifactId>-<version> in their names.
 
     Fails when the directory holds anything that is neither an artifact of one of the modules
-    nor a known by-product of staging, a link included, and when a module comes without its POM.
+    nor a known by-product of staging, a link included, and when a module comes without its POM
+    or, unless it is optional, does not come at all.
     """
     by_directory = {module.directory: module for module in modules}
     artifacts: dict[Module, dict[str, Path]] = {}
@@ -116,9 +119,13 @@ def staged_artifacts(staged: Path, modules: Iterable[Module]) -> dict[Module, di
         raise PublishError(f"the build staged files that are not artifacts of this repository: {names}")
     if not artifacts:
         raise PublishError(f"the build staged nothing in {staged}")
-    without_pom = [str(module) for module, files in artifacts.items() if ".pom" not in files]
+    required = [module for module in modules if module in artifacts or not module.optional]
+    without_pom = [str(module) for module in required if ".pom" not in artifacts.get(module, {})]
     if without_pom:
-        raise PublishError(f"the build staged no POM for {', '.join(without_pom)}")
+        raise PublishError(
+            f"the build staged no POM for {', '.join(without_pom)} - "
+            "a module that is not meant to be published needs the property skipPublishing"
+        )
     return artifacts
 
 
@@ -423,9 +430,9 @@ def _publish(args: argparse.Namespace, revision: str, version: str) -> None:
     other_version = [str(module) for module in artifacts if module.version != version]
     if other_version:
         raise PublishError(f"this run publishes {version}, not {', '.join(other_version)}")
-    skipped = [module.artifact_id for module in modules if module not in artifacts]
-    if skipped:
-        print(f"Not staged by the build and not published: {', '.join(skipped)}")
+    left_out = [module.artifact_id for module in modules if module not in artifacts]
+    if left_out:
+        print(f"Not published, as the POMs say: {', '.join(left_out)}")
     with signing_key(private_key, passphrase) as sign:
         if args.command == "snapshot":
             now = datetime.datetime.now(datetime.timezone.utc)

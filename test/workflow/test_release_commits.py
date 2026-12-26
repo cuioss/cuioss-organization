@@ -6,6 +6,7 @@ the release, and the one of the job that holds the credentials.
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,12 @@ from conftest import PROJECT_ROOT
 SCRIPT = PROJECT_ROOT / "workflow-scripts" / "release-commits.py"
 
 ROOT = """<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0" child.project.url.inherit.append.path="false">
+<!-- Licence -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             http://maven.apache.org/xsd/maven-4.0.0.xsd"
+         child.project.url.inherit.append.path="false">
   <groupId>de.cuioss</groupId>
   <artifactId>app-parent</artifactId>
   <version>1.2-SNAPSHOT</version>
@@ -34,10 +40,12 @@ ROOT = """<?xml version="1.0" encoding="UTF-8"?>
     <version.cui.parent>1.1</version.cui.parent>
     <version.app>1.2-SNAPSHOT</version.app>
     <version.other>7.0</version.other>
+    <argLine>-Da=1 -Db=2</argLine>
     <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
   </properties>
   <build>
-    <plugins><!-- none --></plugins>
+    <plugins><!-- none: 1 < 2
+                        and 3 > 2 --></plugins>
   </build>
 </project>
 """
@@ -55,9 +63,10 @@ NEXT = "[maven-release-plugin] prepare for next development iteration"
 
 
 def released(pom, version, tag="HEAD"):
-    """What the maven-release-plugin makes of a POM."""
+    """What the maven-release-plugin makes of a POM, its way of shortening gaps included."""
     return (
-        pom.replace("1.2-SNAPSHOT", version)
+        re.sub(r"<([^!][^>]*?)\s{2,}([^>]*?)>", r"<\1 \2>", pom)
+        .replace("1.2-SNAPSHOT", version)
         .replace("<tag>HEAD</tag>", f"<tag>{tag}</tag>")
         .replace("2026-01-01T00", "2026-12-26T17")
     )
@@ -189,20 +198,18 @@ class TestAccepts:
             "[maven-release-plugin] copy for tag 1.2|cuioss-release-bot"
         )
 
-    def test_reformatting(self, release):
-        reformatted = (
-            released(ROOT, "1.2", "1.2")
-            .replace(
-                ' child.project.url.inherit.append.path="false"',
-                '\n    child.project.url.inherit.append.path = "false" ',
-            )
-            .replace("<!-- none -->", "<!-- still\n none -->")
-            .replace("  <modules>", "\t<modules>")
-        )
+    def test_reformatting_of_the_tags(self, release):
+        """The plugin shortens the first gap of every tag, and for the second commit the next one."""
+        once, twice = released(ROOT, "1.2", "1.2"), released(released(ROOT, "1.3-SNAPSHOT"), "1.3-SNAPSHOT")
+        assert '4.0.0" xmlns:xsi' in once and "1 < 2 and 3 > 2" in once, "non-vacuity: gaps are shortened"
+        assert len(twice.splitlines()) < len(once.splitlines())
 
-        assert release.prepare(release={"pom.xml": reformatted}).verify() == 0, release.err
+        release.prepare(release={"pom.xml": once.replace("<modules>", "<modules >")}, development={"pom.xml": twice})
 
-    def test_a_property_that_holds_the_released_version(self, release):
+        assert release.verify() == 0, release.err
+
+    def test_a_property_that_holds_the_last_release(self, release):
+        git(release.keys, "tag", "1.1", "HEAD")
         commits = [
             {"pom.xml": released(ROOT, version, tag).replace("parent>1.1<", "parent>1.2<")}
             for version, tag in (("1.2", "1.2"), ("1.3-SNAPSHOT", "HEAD"))
@@ -241,13 +248,26 @@ class TestRefuses:
     @pytest.mark.parametrize(
         ("old", "new", "message"),
         [
-            ("<plugins><!-- none --></plugins>", PLUGIN, "changes the structure"),
+            ("<plugins>", f"{PLUGIN}<plugins>", "changes the structure"),
             ("<url>https://github.com/cuioss/app</url>", "<url>https://example.org</url>", "changes project/scm/url"),
             ("<version.other>7.0<", "<version.other>6.0<", "changes project/properties/version.other"),
+            ("<version.other>7.0<", "<version.other>1.2<", "changes project/properties/version.other"),
             ("<tag>1.2</tag>", "<tag>main</tag>", "changes project/scm/tag"),
             ("2026-12-26T17:00:00Z", "$(id)", "changes project/properties/project.build.outputTimestamp"),
-            ('path="false"', 'path="true"', "changes an element or an attribute"),
-            ('"http://maven.apache.org/POM/4.0.0"', '"http://example.org"', "changes an element or an attribute"),
+            ('path="false"', 'path="true"', "changes the attribute child.project.url.inherit.append.path in project"),
+            (
+                'xmlns="http://maven.apache.org/POM/4.0.0"',
+                'xmlns="http://example.org"',
+                "changes the element in project",
+            ),
+            ("-Da=1 -Db=2", "-Da=1\n-Db=2", "changes project/properties/argLine"),
+            ("<version.other>7.0<", "<version.other>7.0 <", "changes project/properties/version.other"),
+            ("  <modules>", "\t<modules>", "changes project in pom.xml"),
+            ("4.0.0.xsd", "4.0.0.xsd&#10;", "changes the attribute {http://www.w3.org/2001/XMLSchema-instance}schema"),
+            ("<!-- Licence -->", "<!-- License -->", "changes the comment in the document"),
+            ("<!-- none:", "<!-- some:", "changes the comment in project/build/plugins"),
+            ("</project>", "</project><!-- more -->", "changes the structure"),
+            ("<plugins>", "<plugins><?run me?>", "changes the structure"),
             ("<version>1.2</version>", "<version>1.1</version>", "changes project/version"),
             ("<module>app</module>", "<module>samples</module>", "changes project/modules/module"),
             ("<project ", '<!DOCTYPE project [<!ENTITY x "y">]>\n<project ', "declares a document type"),
@@ -354,14 +374,26 @@ class TestRefuses:
         assert "is not one of the maven-release-plugin" in release.err
         assert release.err.count("\n") == 1, "a message must not be able to write a line of its own into the log"
 
-    def test_a_link_in_the_handover(self, release):
-        """A later step publishes the site from there, and would publish what a link points to."""
+    @pytest.mark.parametrize(
+        ("name", "make"),
+        [
+            ("site/index.html", lambda path: path.symlink_to("/etc/hostname")),
+            ("site/apidocs", lambda path: path.symlink_to("..")),
+            ("site/pipe", os.mkfifo),
+            ("site/.gitattributes", lambda path: path.write_text("* filter=x")),
+            ("site/.git", lambda path: path.mkdir()),
+        ],
+        ids=["file-link", "directory-link", "special-file", "attributes", "repository"],
+    )
+    def test_anything_but_plain_files_in_the_handover(self, release, name, make):
+        """Later steps would follow a link, and commit the site to the repository of the website."""
         release.prepare()
         (release.handover / "site").mkdir()
-        (release.handover / "site" / "index.html").symlink_to("/etc/hostname")
+        (release.handover / "site" / "plain.html").write_text("plain")
+        make(release.handover / name)
 
         assert release.verify() == 1
-        assert "handed over 'site/index.html', which is not a plain file" in release.err
+        assert f"handed over '{name}', which is a link, a special file or one of Git" in release.err
 
     @pytest.mark.parametrize("content", [None, "no bundle"], ids=["missing", "broken"])
     def test_a_handover_without_commits(self, release, content):

@@ -79,6 +79,11 @@ def _restores_a_cache(job):
     return False
 
 
+def _needs(job):
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else needs
+
+
 JOBS = [
     (path.name, name, job)
     for path in sorted(WORKFLOWS.glob("*.yml"))
@@ -86,14 +91,15 @@ JOBS = [
 ]
 KEY_JOBS = [(workflow, name, job) for workflow, name, job in JOBS if _mentions(job) - NO_KEYS]
 KEY_JOB_IDS = [f"{workflow}:{name}" for workflow, name, _ in KEY_JOBS]
+THIRD_PARTY_JOBS = {(workflow, name) for workflow, name, job in JOBS if _runs_third_party_code(job)}
 
-# The job that publishes, with the job that runs the third-party code for it.
-PAIRS = {
-    (BUILD, "deploy-snapshot"): "build-snapshot",
-    (RELEASE, "release"): "build-release",
-    (INTEGRATION_TESTS, "deploy-reports"): "test",
-    (NPM_PUBLISH, "publish"): "test",
-}
+# Every job with a key that waits for a build, as (workflow, publishing job, building job).
+PAIRS = [
+    (workflow, name, needed)
+    for workflow, name, job in KEY_JOBS
+    for needed in _needs(job)
+    if (workflow, needed) in THIRD_PARTY_JOBS
+]
 # Maven signs what goes to GitHub Packages, if maven-build.sign-artifacts is set. Its callers live in
 # another organisation, which has none of these keys.
 MAVEN_SIGNS = ("reusable-maven-github-packages-deploy.yml", "deploy")
@@ -103,13 +109,9 @@ MAVEN_SIGNS = ("reusable-maven-github-packages-deploy.yml", "deploy")
 
 
 def test_the_jobs_in_question_are_found():
-    """Non-vacuity: both halves of every pair are recognised for what they are."""
-    keys = {(workflow, name) for workflow, name, _ in KEY_JOBS}
-    third_party = {(workflow, name) for workflow, name, job in JOBS if _runs_third_party_code(job)}
-    for (workflow, publishes), builds in PAIRS.items():
-        assert (workflow, publishes) in keys
-        assert (workflow, builds) in third_party
-        assert builds in _load(workflow)["jobs"][publishes]["needs"]
+    """Non-vacuity: wherever a job with a key takes something over, its origin is known to be a build."""
+    taking_over = {(workflow, name) for workflow, name, job in KEY_JOBS if "actions/download-artifact@" in str(job)}
+    assert taking_over and taking_over <= {(workflow, publishes) for workflow, publishes, _ in PAIRS}
 
 
 @pytest.mark.parametrize(("workflow", "name", "job"), KEY_JOBS, ids=KEY_JOB_IDS)
@@ -166,8 +168,8 @@ def test_third_party_code_is_recognised(script, expected):
 # ---- Between the two jobs --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("workflow", "builds"), sorted({(w, b) for (w, _), b in PAIRS.items()}))
-def test_a_building_job_can_only_read(workflow, builds):
+@pytest.mark.parametrize(("workflow", "publishes", "builds"), PAIRS)
+def test_a_building_job_can_only_read(workflow, publishes, builds):
     job = _load(workflow)["jobs"][builds]
     checkouts = [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")]
     assert job["permissions"] == {"contents": "read"}
@@ -177,32 +179,30 @@ def test_a_building_job_can_only_read(workflow, builds):
 
 def test_no_job_with_a_key_relies_on_what_a_build_computed():
     """A build that is compromised controls the outputs of its job."""
-    third_party = {(workflow, name) for workflow, name, job in JOBS if _runs_third_party_code(job)}
     used = {
         (workflow, name, output)
         for workflow, name, job in KEY_JOBS
         for needed, output in re.findall(r"needs\.([\w-]+)\.outputs\.([\w-]+)", str(job))
-        if (workflow, needed) in third_party
+        if (workflow, needed) in THIRD_PARTY_JOBS
     }
     assert used == {(INTEGRATION_TESTS, "deploy-reports", "report-dirname")}, "checked below, before it is used"
 
 
-@pytest.mark.parametrize(("workflow", "publishes"), sorted(PAIRS))
-def test_what_is_taken_over_is_what_was_handed_over(workflow, publishes):
+@pytest.mark.parametrize(("workflow", "publishes", "builds"), PAIRS)
+def test_what_is_taken_over_is_what_was_handed_over(workflow, publishes, builds):
     jobs = _load(workflow)["jobs"]
 
     def artifacts(name, action):
         return [step["with"] for step in jobs[name]["steps"] if str(step.get("uses", "")).startswith(action)]
 
+    # An npm package is published as it is checked out, so there both are empty.
     downloads = artifacts(publishes, "actions/download-artifact@")
-    uploads = [artifact["name"] for artifact in artifacts(PAIRS[workflow, publishes], "actions/upload-artifact@")]
-    if workflow == NPM_PUBLISH:
-        assert not downloads and not uploads, "the package is published as it is checked out"
-        return
-    (download,) = downloads
-    output = re.sub(r"needs\.\w+\.outputs", "steps.assemble-reports.outputs", download["name"])
-    assert uploads == [output]
-    assert download["path"].startswith("${{ runner.temp }}/"), "never among the files of a checkout"
+    uploads = [artifact["name"] for artifact in artifacts(builds, "actions/upload-artifact@")]
+    assert uploads == [
+        re.sub(r"needs\.\w+\.outputs", "steps.assemble-reports.outputs", download["name"]) for download in downloads
+    ]
+    for download in downloads:
+        assert download["path"].startswith("${{ runner.temp }}/"), "never among the files of a checkout"
 
 
 # ---- Maven Central ---------------------------------------------------------------------------
@@ -249,6 +249,20 @@ def test_nothing_irrevocable_happens_before_everything_is_checked():
     names = [str(step.get("name", "")) for step in _release_steps()]
     found = [prefix for name in names for prefix in expected if name.startswith(prefix)]
     assert found == expected
+
+
+def test_the_staged_release_is_there_as_long_as_the_job_can_be_repeated():
+    """GitHub allows to re-run failed jobs for 30 days. Nothing else completes a release."""
+    steps = _load(RELEASE)["jobs"]["build-release"]["steps"]
+    (upload,) = [step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert upload["with"]["retention-days"] == 30
+
+
+def test_the_release_job_has_the_whole_history():
+    """To merge what the branch got in the meantime, and to know earlier releases by their tags."""
+    checkouts = [step for step in _release_steps() if str(step.get("uses", "")).startswith("actions/checkout@")]
+    assert "repository" not in checkouts[0]["with"], "the repository that is released comes first"
+    assert checkouts[0]["with"]["fetch-depth"] == 0
 
 
 def test_the_dry_run_tries_what_is_pushed_later():
@@ -359,19 +373,31 @@ def test_a_report_consists_of_plain_files(deploy_reports, make, accepted):
     assert (result.returncode == 0) is accepted, result.stdout
 
 
-def test_a_report_is_published_and_the_oldest_one_removed(deploy_reports, tmp_path):
-    def git(*args):
-        return subprocess.run(["git", *map(str, args)], check=True, capture_output=True, text=True).stdout.split()
+@pytest.fixture
+def pages(deploy_reports, tmp_path):
+    """Makes the website with the given directories, and returns a git for its origin."""
 
-    origin, pages = tmp_path / "pages.git", deploy_reports.workspace / "_pages-deploy"
-    git("init", "--quiet", "--bare", "--initial-branch=main", origin)
-    git("clone", "--quiet", origin, pages)
-    for old in ("demo/it-2026-01-01-0000-0000", "demo/it-2026-02-01-0000-0000", "demo/benchmarks", "other"):
-        (pages / old).mkdir(parents=True)
-        (pages / old / "index.html").write_text("old")
-    git("-C", pages, "add", ".")
-    git("-C", pages, "-c", "user.name=x", "-c", "user.email=x@example.org", "commit", "--quiet", "-m", "old")
-    git("-C", pages, "push", "--quiet", "origin", "HEAD:main")
+    def git(*args):
+        return subprocess.run(["git", *map(str, args)], check=True, capture_output=True, text=True).stdout
+
+    def make(*directories):
+        origin, clone = tmp_path / "pages.git", deploy_reports.workspace / "_pages-deploy"
+        git("init", "--quiet", "--bare", "--initial-branch=main", origin)
+        git("clone", "--quiet", origin, clone)
+        for directory in directories:
+            (clone / directory).mkdir(parents=True)
+            (clone / directory / "index.html").write_text("old")
+        git("-C", clone, "add", ".")
+        git("-C", clone, "-c", "user.name=x", "-c", "user.email=x@example.org", "commit", "--quiet", "-m", "old")
+        git("-C", clone, "push", "--quiet", "origin", "HEAD:main")
+        return lambda *args: git("-C", origin, *args)
+
+    return make
+
+
+def test_a_report_is_published_and_the_oldest_one_removed(pages, deploy_reports, tmp_path):
+    kept = ("demo/it-2026-02-01-0000-0000", "demo/it-extra-2026-01-01-0000-0000", "demo/benchmarks", "other")
+    git = pages("demo/it-2026-01-01-0000-0000", *kept)
     (deploy_reports.reports / REPORT / "logs").mkdir(parents=True)
     (deploy_reports.reports / REPORT / "logs" / "it.log").write_text("new")
 
@@ -379,14 +405,30 @@ def test_a_report_is_published_and_the_oldest_one_removed(deploy_reports, tmp_pa
         result = deploy_reports(step, REPORT)
         assert result.returncode == 0, result.stderr
 
-    assert git("-C", origin, "ls-tree", "-r", "--name-only", "main") == [
+    assert git("ls-tree", "-r", "--name-only", "main").split() == [
         "demo/benchmarks/index.html",
         "demo/index.html",
         "demo/it-2026-02-01-0000-0000/index.html",
         f"demo/{REPORT}/logs/it.log",
+        "demo/it-extra-2026-01-01-0000-0000/index.html",
         "other/index.html",
     ]
     assert f"https://cuioss.github.io/demo/{REPORT}/" in (tmp_path / "summary.md").read_text()
+
+
+def test_a_report_that_is_not_kept_is_not_announced(pages, deploy_reports, tmp_path):
+    """A repeated deployment brings an old report. There may be enough newer ones by then."""
+    git = pages("demo/it-2026-12-27-0000-0000", "demo/it-2026-12-28-0000-0000")
+    (deploy_reports.reports / REPORT).mkdir(parents=True)
+    (deploy_reports.reports / REPORT / "it.log").write_text("old")
+
+    for step in ("Deploy reports and cleanup old runs", "Commit and push reports"):
+        result = deploy_reports(step, REPORT)
+        assert result.returncode == 0, result.stderr
+
+    assert REPORT not in git("ls-tree", "-r", "--name-only", "main")
+    assert f"::notice::{REPORT} is not published" in result.stdout
+    assert not (tmp_path / "summary.md").exists()
 
 
 def test_a_failed_deployment_of_the_report_is_reported():

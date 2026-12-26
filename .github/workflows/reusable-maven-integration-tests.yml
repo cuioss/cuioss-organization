@@ -710,7 +710,7 @@ jobs:
 
           # Cleanup: keep only newest MAX_RUNS report directories
           cd "$TARGET_DIR"
-          DIRS=$(ls -d ${REPORT_NAME}-* 2>/dev/null | sort)
+          DIRS=$(ls -d "$REPORT_NAME"-[0-9][0-9][0-9][0-9]-* 2>/dev/null | sort)
           COUNT=$(echo "$DIRS" | grep -c . || true)
           if [ "$COUNT" -gt "$MAX_RUNS" ]; then
             REMOVE=$((COUNT - MAX_RUNS))
@@ -741,7 +741,12 @@ jobs:
           git add .
           git diff --staged --quiet || git commit -m "Deploy test reports: $REPORT_DIRNAME"
           git push
-          echo "**Report:** https://cuioss.github.io/$PAGES_TITLE/$REPORT_DIRNAME/" >> "$GITHUB_STEP_SUMMARY"
+          # A repeated deployment can bring a report that is older than all that are kept
+          if [ -d "$PAGES_TITLE/$REPORT_DIRNAME" ]; then
+            echo "**Report:** https://cuioss.github.io/$PAGES_TITLE/$REPORT_DIRNAME/" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::$REPORT_DIRNAME is not published, because there are enough newer reports"
+          fi
 
   # Gate job for branch protection — always runs, reports aggregate result
   conclusion:

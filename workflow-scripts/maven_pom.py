@@ -29,6 +29,9 @@ class Module(NamedTuple):
     group_id: str
     artifact_id: str
     version: str
+    # Whether a complete build may stage nothing for it: central-publishing-maven-plugin is told to
+    # leave it out, or it belongs to the reactor in a profile only.
+    optional: bool = False
 
     @property
     def directory(self) -> str:
@@ -78,27 +81,36 @@ def _coordinate(pom: str, root: ET.Element, name: str, inherited: bool) -> str:
     return value
 
 
+def _texts(root: ET.Element, path: str) -> list[str]:
+    return [(element.text or "").strip() for element in root.iterfind(path)]
+
+
 def reactor_modules(repository: Path, revision: str = "HEAD") -> list[Module]:
     """Every module of the reactor at a revision, the root project first."""
     modules: list[Module] = []
-    pending = ["pom.xml"]
+    excluded: set[str] = set()
+    pending = [("pom.xml", False)]
     seen: set[str] = set()
     while pending:
-        pom = pending.pop(0)
+        pom, optional = pending.pop(0)
         if pom in seen:
             continue
         seen.add(pom)
         root = parse_pom(git(repository, "show", f"{revision}:{pom}"), pom)
+        optional = optional or "true" in _texts(root, ".//{*}skipPublishing")
+        excluded.update(_texts(root, ".//{*}excludeArtifacts/*"))
         modules.append(
             Module(
                 pom,
                 _coordinate(pom, root, "groupId", inherited=True),
                 _coordinate(pom, root, "artifactId", inherited=False),
                 _coordinate(pom, root, "version", inherited=True),
+                optional,
             )
         )
-        for path in ("{*}modules/{*}module", "{*}profiles/{*}profile/{*}modules/{*}module"):
-            for element in root.iterfind(path):
-                target = posixpath.join(posixpath.dirname(pom), (element.text or "").strip())
-                pending.append(posixpath.normpath(target if target.endswith(".xml") else f"{target}/pom.xml"))
-    return modules
+        for parent, in_profile in (("", False), ("{*}profiles/{*}profile/", True)):
+            for path in _texts(root, f"{parent}{{*}}modules/{{*}}module"):
+                target = posixpath.join(posixpath.dirname(pom), path)
+                target = posixpath.normpath(target if target.endswith(".xml") else f"{target}/pom.xml")
+                pending.append((target, optional or in_profile))
+    return [module._replace(optional=module.optional or module.artifact_id in excluded) for module in modules]
