@@ -69,7 +69,7 @@ jobs:
 |`name` |string |Repository name 
 |`release.current-version` |string or number |Current release version (two-part or three-part, e.g., `1.0.0` or `3.2`) 
 |`release.next-version` |string |Next development version (two-part or three-part, e.g., `1.1.0-SNAPSHOT` or `2.7-SNAPSHOT`) 
-|`sonar.project-key` |string |SonarCloud project key (required if Sonar enabled) 
+|`sonar.project-key` |string |SonarCloud project key (required if Sonar enabled). An npm build takes the organization from `sonar.organization` in `sonar-project.properties`, or else from the part of this key before the first `_` 
 |===
 
 === Optional Fields
