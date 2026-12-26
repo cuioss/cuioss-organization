@@ -348,7 +348,6 @@ class TestConsumerMatrix:
         matrix = json.loads(_parse_output(result.stdout)["consumer-matrix"])
         by_owner = {group["owner"]: [consumer["repo"] for consumer in group["consumers"]] for group in matrix}
         plan_marshall = [
-            "plan-marshall-documentation",
             "plan-marshall-mcp",
             "pm-mcp-clients",
             "pm-mcp-core",
