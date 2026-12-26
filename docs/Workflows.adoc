@@ -1203,7 +1203,7 @@ dependency-propagation:
 3. For each consumer repo of that owner, it clones the repo, updates the POM version, creates a PR, and enables auto-merge
 4. Stale PRs from previous version updates are automatically closed with a "Superseded" comment
 
-A consumer never goes back: if it already uses a higher version, or has an open PR for one, it is left as it is and reported as "No Changes".
+A consumer never goes back: if it already uses a higher version, or has an open PR for one, it is left as it is and reported as "No Changes". PRs from forks do not count, and are not closed as outdated either.
 
 **Consumers in another organisation:**
 
