@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   analyze:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-codeql.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-codeql.yml@1f142095c016fd3b323e5c155f774f0add812017 # v0.52.0
     # A called workflow can only restrict the caller's token, never escalate it.
     # security-events: write is what lets CodeQL upload its SARIF results; without
     # it GitHub rejects the run with a startup failure before any job executes.

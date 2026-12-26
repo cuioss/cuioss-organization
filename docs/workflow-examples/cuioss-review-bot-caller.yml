@@ -56,7 +56,7 @@ permissions:
 
 jobs:
   review:
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-cuioss-review-bot.yml@d8e540b7beac4481843cd33a08156bea95b28aa8 # v0.51.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-cuioss-review-bot.yml@1f142095c016fd3b323e5c155f774f0add812017 # v0.52.0
     # Map only what the reviewer needs. `secrets: inherit` would hand it every caller secret
     # (GPG keys, Sonatype credentials, SONAR_TOKEN, …) for no reason; these two are the whole
     # requirement, because Vertex AI is reached keylessly.
