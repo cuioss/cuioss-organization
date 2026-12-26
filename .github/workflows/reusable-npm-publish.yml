@@ -53,7 +53,7 @@ jobs:
 
       - name: Evaluate release guard
         id: guard
-        uses: cuioss/cuioss-organization/.github/actions/release-guard@27cb9fdd64c4ad5133f64b6bbe99d7e80baee18d # v0.51.0
+        uses: cuioss/cuioss-organization/.github/actions/release-guard@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
 
   publish:
     needs: [guard]
@@ -86,7 +86,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@27cb9fdd64c4ad5133f64b6bbe99d7e80baee18d # v0.51.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@1f170bee5ca1cc000b6ea7bf287c66c8c428cc9e # v0.52.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
