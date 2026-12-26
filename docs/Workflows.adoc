@@ -633,9 +633,9 @@ job fails, because it has no credentials to upload with. The publishing job then
 `gpg` and two scripts. It:
 
 * reads the modules and their version from the POMs of its own checkout, and publishes nothing at
-  all if a single staged file is not an artifact of one of these modules at this version, or if one
-  of the modules is missing, with or without its POM (`publish-maven-central.py`). Group, artifact
-  and version have to be written out there or inherited: an expression like `${revision}` is refused;
+  all if a single staged file is not an artifact of one of these modules at this version, or if a
+  module, its POM or its main file is missing (`publish-maven-central.py`). Group, artifact and
+  version have to be written out there or inherited: an expression like `${revision}` is refused;
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
   versions in POMs, and creates the tag itself (`release-commits.py`). The root POM needs an `<scm>`
