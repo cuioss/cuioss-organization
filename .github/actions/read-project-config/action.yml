@@ -53,7 +53,7 @@ outputs:
     description: 'Space-separated glob patterns that count as code even when they match the docs-only ignore list'
     value: ${{ steps.config.outputs.paths-code-extra }}
   snapshot-deploy-timeout:
-    description: 'Timeout in minutes for the snapshot deploy job'
+    description: 'Timeout in minutes for each job of the snapshot deploy'
     value: ${{ steps.config.outputs.snapshot-deploy-timeout }}
   build-timeout:
     description: 'Timeout in minutes for the build and sonar-build jobs'

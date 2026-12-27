@@ -231,7 +231,7 @@ def test_an_unreadable_pom_never_fails(run):
 
 @pytest.fixture
 def deploy_steps():
-    return yaml.safe_load((WORKFLOWS / "reusable-maven-build.yml").read_text())["jobs"]["deploy-snapshot"]["steps"]
+    return yaml.safe_load((WORKFLOWS / "reusable-maven-build.yml").read_text())["jobs"]["build-snapshot"]["steps"]
 
 
 def _named(steps, name):

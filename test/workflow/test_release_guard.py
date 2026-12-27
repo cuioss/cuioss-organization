@@ -14,19 +14,14 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from conftest import PROJECT_ROOT, run_script
+from conftest import PROJECT_ROOT, STATUS_FUNCTION, run_script
 
 SCRIPT_PATH = PROJECT_ROOT / ".github/actions/release-guard/release-guard.py"
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
 NPM_PUBLISH_WORKFLOW = WORKFLOWS / "reusable-npm-publish.yml"
 RELEASE_GUARD_ACTION = "cuioss/cuioss-organization/.github/actions/release-guard@"
 
-# Each guarded reusable workflow, mapped to the job that performs the
-# irrevocable publish and must therefore be gated on the guard.
-GUARDED_WORKFLOWS = {
-    "reusable-maven-release.yml": "release",
-    "reusable-npm-publish.yml": "publish",
-}
+GUARDED_WORKFLOWS = ("reusable-maven-release.yml", "reusable-npm-publish.yml")
 
 PROJECT_YML = """\
 name: demo
@@ -93,11 +88,11 @@ def npm_tag_prefix() -> str:
     template instead of restating it: if the workflow ever tags differently,
     the already-tagged test exercises the new form rather than a stale literal.
     """
-    pattern = re.compile(r'git tag -a "([^"$]*)\$\{\{\s*steps\.config\.outputs\.current-version\s*\}\}"')
+    pattern = re.compile(r'git tag -a "([^"$]*)\$VERSION"')
     for job in _load_workflow(NPM_PUBLISH_WORKFLOW)["jobs"].values():
         for step in job.get("steps", []):
             match = pattern.search(step.get("run", ""))
-            if match:
+            if match and step["env"]["VERSION"] == "${{ steps.config.outputs.current-version }}":
                 return match.group(1)
     raise AssertionError(f"no 'git tag -a' step tagging current-version found in {NPM_PUBLISH_WORKFLOW.name}")
 
@@ -367,7 +362,7 @@ class TestVersionExtraction:
         assert len(run_guard(repo, sha).stdout.strip().split("\n")) == 4
 
 
-@pytest.mark.parametrize(("workflow_name", "publish_job"), sorted(GUARDED_WORKFLOWS.items()))
+@pytest.mark.parametrize("workflow_name", GUARDED_WORKFLOWS)
 class TestWorkflowWiring:
     """Every reusable release path must run the guard and gate its publish on it.
 
@@ -379,7 +374,7 @@ class TestWorkflowWiring:
     def _jobs(self, workflow_name: str) -> dict:
         return _load_workflow(WORKFLOWS / workflow_name)["jobs"]
 
-    def test_guard_job_uses_release_guard_action(self, workflow_name, publish_job):
+    def test_guard_job_uses_release_guard_action(self, workflow_name):
         guard = self._jobs(workflow_name).get("guard")
         assert guard is not None, f"{workflow_name} has no guard job"
         uses = [step.get("uses", "") for step in guard.get("steps", [])]
@@ -388,7 +383,7 @@ class TestWorkflowWiring:
         )
         assert guard.get("outputs", {}).keys() >= {"proceed", "reason"}
 
-    def test_guard_checkout_fetches_full_history_and_tags(self, workflow_name, publish_job):
+    def test_guard_checkout_fetches_full_history_and_tags(self, workflow_name):
         """At fetch-depth 1 there is no first parent and no tags: the guard would read 'unchanged' forever."""
         steps = self._jobs(workflow_name)["guard"].get("steps", [])
         checkouts = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
@@ -397,13 +392,21 @@ class TestWorkflowWiring:
         assert options.get("fetch-depth") == 0
         assert options.get("fetch-tags") is True
 
-    def test_publish_job_is_gated_on_guard(self, workflow_name, publish_job):
-        job = self._jobs(workflow_name).get(publish_job)
-        assert job is not None, f"{workflow_name} has no {publish_job} job"
-        needs = job.get("needs") or []
-        needs = [needs] if isinstance(needs, str) else list(needs)
-        assert "guard" in needs, f"{workflow_name}: {publish_job} does not depend on guard"
-        condition = re.sub(r"\s+", " ", str(job.get("if", "")))
-        assert "needs.guard.outputs.proceed == 'true'" in condition, (
-            f"{workflow_name}: {publish_job} is not gated on needs.guard.outputs.proceed == 'true'"
-        )
+    def test_every_other_job_is_gated_on_guard(self, workflow_name):
+        """Each one either by itself, or by running only after the success of one that is."""
+        gated = []
+        for name, job in self._jobs(workflow_name).items():
+            if name == "guard":
+                continue
+            needs = [job["needs"]] if isinstance(job.get("needs"), str) else job.get("needs") or []
+            condition = re.sub(r"\s+", " ", str(job.get("if", "")))
+            by_itself = "guard" in needs and "needs.guard.outputs.proceed == 'true'" in condition
+            after = [
+                needed
+                for needed in needs
+                if needed in gated
+                and (not STATUS_FUNCTION.search(condition) or f"needs.{needed}.result == 'success'" in condition)
+            ]
+            assert by_itself or after, f"{workflow_name}: {name} runs whatever the guard says"
+            gated.append(name)
+        assert len(gated) >= 2, "non-vacuity: a job that builds and one that publishes"

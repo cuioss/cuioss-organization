@@ -1,5 +1,6 @@
 """Shared test fixtures for cuioss-organization Python scripts."""
 
+import re
 import subprocess
 import sys
 from collections import namedtuple
@@ -8,6 +9,9 @@ from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).parent.parent
+# With one of these in its `if:`, a job no longer needs the success of the jobs before it. success()
+# itself is deliberately absent: it is false on a skipped ancestor, exactly like the implicit form.
+STATUS_FUNCTION = re.compile(r"(\b(always|failure|cancelled)|!\s*success)\s*\(\s*\)", re.IGNORECASE)
 ScriptResult = namedtuple("ScriptResult", ["returncode", "stdout", "stderr"])
 
 

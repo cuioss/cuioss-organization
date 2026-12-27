@@ -110,7 +110,7 @@ Malformed JSON, or any resolved value spanning more than one line, fails the ste
 
 | `snapshot-deploy-timeout`
 | `'30'`
-| Timeout in minutes for the snapshot deploy job
+| Timeout in minutes for each job of the snapshot deploy
 
 | `github-token-env`
 | `'false'`

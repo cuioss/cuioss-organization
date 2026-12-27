@@ -239,12 +239,13 @@ class TestMavenCentralStepsAreSkipped:
         users = {name for name, job in doc["jobs"].items() if any(secret in str(job) for secret in CENTRAL_SECRETS)}
         assert users == {"deploy-snapshot"}
         assert not any(secret in str(doc.get("env")) for secret in CENTRAL_SECRETS)
-        assert NOT_GITHUB_PACKAGES.search(doc["jobs"]["deploy-snapshot"]["if"])
+        assert NOT_GITHUB_PACKAGES.search(doc["jobs"]["build-snapshot"]["if"])
+        assert "needs.build-snapshot.result == 'success'" in doc["jobs"]["deploy-snapshot"]["if"]
 
     def test_the_build_workflow_offers_the_inverse_condition_as_an_output(self):
-        """Should keep `github-packages-deploy` the deploy-snapshot condition, target inverted."""
+        """Should keep `github-packages-deploy` the build-snapshot condition, target inverted."""
         doc = _load(BUILD)
-        central = doc["jobs"]["deploy-snapshot"]["if"]
+        central = doc["jobs"]["build-snapshot"]["if"]
         packages = doc["jobs"]["conclusion"]["outputs"]["github-packages-deploy"]
 
         def normalised(expression):
@@ -259,37 +260,20 @@ class TestMavenCentralStepsAreSkipped:
             "${{ jobs.conclusion.outputs.github-packages-deploy }}"
         )
 
-    def test_every_release_step_reading_a_central_secret_is_skipped(self):
-        """Should gate each such step on the deploy target, one by one."""
-        users = [
-            (job_name, step)
-            for job_name, _, step in _steps(RELEASE)
-            if any(f"secrets.{name}" in str(step) for name in CENTRAL_SECRETS)
+    def test_the_release_step_reading_the_central_secrets_is_skipped(self):
+        """Should gate the one step that reads them on the deploy target."""
+        (publish,) = [
+            step for _, _, step in _steps(RELEASE) if any(f"secrets.{name}" in str(step) for name in CENTRAL_SECRETS)
         ]
-        assert len(users) == 3, "non-vacuity: the secret check, setup-java and the release step"
-        for job_name, step in users:
-            assert NOT_GITHUB_PACKAGES.search(str(step.get("if", ""))), _label(job_name, step)
+        assert NOT_GITHUB_PACKAGES.search(publish["if"])
 
-    def test_the_release_job_has_one_maven_step_per_target(self):
-        """Should run exactly one of the two release steps, and publish only for Maven Central."""
-        steps = [step for job_name, _, step in _steps(RELEASE) if job_name == "release" and _runs_maven(step)]
-        central, packages = steps
+    def test_the_release_has_one_maven_step_per_target(self):
+        """Should run exactly one of the two release steps, and stage artifacts only for Maven Central."""
+        central, packages = [step for _, _, step in _steps(RELEASE) if _runs_maven(step)]
         assert NOT_GITHUB_PACKAGES.search(central["if"]) and IS_GITHUB_PACKAGES.search(packages["if"])
         assert "release:perform" in central["run"]
         assert "release:perform" not in packages["run"] and "deploy" not in packages["run"].replace("deploy-site", "")
         assert packages["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
-
-    def test_the_release_job_sets_up_java_once_per_target(self):
-        """Should write the `central` server and import the key only for Maven Central."""
-        setups = [
-            step
-            for job_name, _, step in _steps(RELEASE)
-            if job_name == "release" and "setup-java" in str(step.get("uses"))
-        ]
-        packages, central = setups
-        assert IS_GITHUB_PACKAGES.search(packages["if"]) and NOT_GITHUB_PACKAGES.search(central["if"])
-        assert central["with"]["server-id"] == "central"
-        assert not {"server-id", "gpg-private-key", "gpg-passphrase"} & set(packages["with"])
 
     def test_wait_for_maven_central_is_skipped_and_propagation_survives_it(self):
         """Should skip the Central wait without taking propagation down with it."""
@@ -416,24 +400,10 @@ class TestDeployWorkflow:
 
 def test_the_release_prepare_step_emits_no_bare_profile_flag():
     """Should build the -P argument of the github-packages release step from a non-empty list only."""
-    steps = [step for job_name, _, step in _steps(RELEASE) if job_name == "release" and _runs_maven(step)]
-    packages = steps[1]["run"]
+    packages = [step for _, _, step in _steps(RELEASE) if _runs_maven(step)][1]["run"]
     guarded = (
         "${{ steps.config.outputs.maven-profiles-release != '' && "
         "format('-P{0}', steps.config.outputs.maven-profiles-release) || '' }}"
     )
     assert packages.count(guarded) == 2
     assert "-P$" not in packages.replace(guarded, "")
-
-
-def test_a_maven_central_release_fails_early_without_its_secrets():
-    """Should check all four secrets before the release is prepared, in Maven Central mode only."""
-    steps = _load(RELEASE)["jobs"]["release"]["steps"]
-    names = [str(step.get("name", "")) for step in steps]
-    guard = next(i for i, name in enumerate(names) if name == "Require the Maven Central publishing secrets")
-    prepare = next(i for i, step in enumerate(steps) if "release:prepare" in str(step.get("run", "")))
-    assert guard < prepare
-    assert NOT_GITHUB_PACKAGES.search(steps[guard]["if"])
-    for secret in CENTRAL_SECRETS:
-        assert f"secrets.{secret} != ''" in str(steps[guard]["env"])
-        assert secret in steps[guard]["run"]

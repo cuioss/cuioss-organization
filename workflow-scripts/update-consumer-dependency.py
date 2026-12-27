@@ -60,10 +60,12 @@ from consumer_update_utils import (
     configure_git_author,
     create_pr_and_auto_merge,
     exit_with_result,
+    find_open_prs_by_branch_prefix,
     make_result,
     read_auto_merge_config,
     run_git,
 )
+from maven_pom import version_key
 
 # Safe characters for Maven version strings (semver + qualifiers)
 _SAFE_VERSION_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -292,6 +294,19 @@ def update_consumer_dependency(
                     if extra_file not in changed_files:
                         changed_files.append(extra_file)
 
+        # A release can be propagated late, repeated, or come from a maintenance branch. It must neither
+        # take the consumer back to an older version nor replace the PR for a newer one.
+        open_prs = find_open_prs_by_branch_prefix(full_repo, branch_prefix)
+        if open_prs is None:
+            print("::endgroup::")
+            return make_result(STATUS_ERROR, error="Could not find out which PRs are open")
+        versions = [old_version or new_version, *(pr["headRefName"].removeprefix(branch_prefix) for pr in open_prs)]
+        newest = max(versions, key=version_key)
+        if version_key(newest) > version_key(new_version):
+            print(f"::notice::{full_repo} uses {subject} {newest} or has a PR for it, not going back to {new_version}")
+            print("::endgroup::")
+            return make_result(STATUS_NO_CHANGES)
+
         # Check for actual changes
         diff_result = run_git(["diff", "--quiet"], cwd=repo_dir, check=False)
         if diff_result.returncode == 0:
@@ -300,6 +315,7 @@ def update_consumer_dependency(
                 full_repo,
                 branch_prefix,
                 f"Closing: {repo} already uses {effective_artifact_id} {new_version}.",
+                version=new_version,
             )
             print("::endgroup::")
             return make_result(STATUS_NO_CHANGES)
@@ -340,6 +356,7 @@ def update_consumer_dependency(
                 branch_prefix,
                 f"Superseded by update to {new_version}: {pr_result['pr_url']}",
                 exclude_branch=branch,
+                version=new_version,
             )
 
         print("::endgroup::")

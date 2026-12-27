@@ -75,7 +75,7 @@
         },
         "snapshot-deploy-timeout": {
           "type": "integer",
-          "description": "Timeout in minutes for the snapshot deploy job",
+          "description": "Timeout in minutes for each job of the snapshot deploy",
           "default": 30,
           "minimum": 1,
           "maximum": 360,
