@@ -133,7 +133,7 @@ jobs:
         id: push-builds
         if: github.event_name == 'push' && github.ref_name != github.event.repository.default_branch
         continue-on-error: true
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
@@ -238,7 +238,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+          ref: 63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
@@ -295,7 +295,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
@@ -351,7 +351,7 @@ jobs:
       # hand-edit it out of step with its siblings.
       - name: Build paths-filter spec
         id: build-filter
-        uses: cuioss/cuioss-organization/.github/actions/build-paths-filter-spec@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+        uses: cuioss/cuioss-organization/.github/actions/build-paths-filter-spec@63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
         with:
           extra: ${{ needs.config.outputs.paths-ignore-extra }}
           include: ${{ needs.config.outputs.paths-code-extra }}
@@ -382,7 +382,7 @@ jobs:
       # filter fails the job, should-build reads as '' (!= 'false') and the build runs (fail open).
       - name: Decide
         id: decide
-        uses: cuioss/cuioss-organization/.github/actions/build-paths-filter-spec@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+        uses: cuioss/cuioss-organization/.github/actions/build-paths-filter-spec@63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
         with:
           code-result: ${{ steps.filter.outputs.code }}
           include-result: ${{ steps.include.outputs.code-include }}
@@ -952,7 +952,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+          ref: 63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
@@ -1461,7 +1461,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: 3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
+          ref: 63bb870171c2ac8551d99b973490078ab7b59eca # v0.54.1
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
