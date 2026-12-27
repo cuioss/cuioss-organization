@@ -3,37 +3,11 @@ description: Reusable GitHub Actions workflows for cuioss organization
 
 # Release configuration (read by release.yml)
 release:
-  current-version: 0.52.0
+  current-version: 0.53.0
   create-github-release: true  # Create GitHub Release with auto-generated notes
 
 # Repositories that consume these workflows (added automatically by /update-github-actions)
+# 0.53.0 goes to the template only: its next snapshot is the first real upload of the new
+# publishing job (#379). The release after it brings back the complete list.
 consumers:
-  - API-Sheriff
-  - Audit-Notary
-  - cui-core-ui-model
-  - cui-http
   - cui-java-module-template
-  - cui-java-tools
-  - cui-jsf-components
-  - cui-jsf-test-basic
-  - cui-open-rewrite
-  - cui-portal-core
-  - cui-portal-ui
-  - cui-reference-documentation
-  - cui-test-generator
-  - cui-test-juli-logger
-  - cui-test-keycloak-integration
-  - cui-test-mockwebserver-junit5
-  - cui-test-value-objects
-  - cui-workflow
-  - cuioss-parent-pom
-  - git-document-repository
-  - nifi-extensions
-  - plan-marshall
-  - plan-marshall/plan-marshall-mcp
-  - plan-marshall/pm-mcp-clients
-  - plan-marshall/pm-mcp-core
-  - plan-marshall/pm-mcp-parent
-  - plan-marshall/pm-mcp-verification
-  - playwright-test-artifacts
-  - TokenSheriff
