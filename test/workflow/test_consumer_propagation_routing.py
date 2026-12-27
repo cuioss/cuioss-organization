@@ -133,6 +133,7 @@ def _run_update(
     token="ghs_stub",
     outcome="success",
     stub_rc=0,
+    stub_results=None,
     scope="parent",
     missing="",
 ):
@@ -140,6 +141,7 @@ def _run_update(
 
     `python3` is replaced by a stub that records its arguments and the token it was given,
     then prints a RESULT line, so the loop's routing is observable without touching GitHub.
+    `stub_results` maps a repository to the result reported for it instead of STUB_RESULT.
 
     Returns:
         (exit code, recorded script invocations, results-file rows, step summary, log).
@@ -154,7 +156,9 @@ def _run_update(
         # Options reach jq on stdin: handed over as arguments, jq would parse `--org` itself.
         'printf "%s\\n" "$@" | jq -Rnc --arg token "$GH_TOKEN" \'{args: [inputs], token: $token}\' >> "$CALLS"\n'
         f"if [ {stub_rc} -ne 0 ]; then echo 'Traceback: boom' >&2; exit {stub_rc}; fi\n"
-        f"echo 'RESULT:{json.dumps(STUB_RESULT)}'\n"
+        'while [ "$1" != "--repo" ]; do shift; done\n'
+        'jq -rn --arg repo "$2" --argjson results "$RESULTS" --argjson default "$DEFAULT_RESULT" '
+        "'\"RESULT:\" + ($results[$repo] // $default | tojson)'\n"
     )
     stub.chmod(0o755)
     output = tmp_path / "github_output"
@@ -165,6 +169,8 @@ def _run_update(
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TMPDIR": str(tmp_path),
         "CALLS": str(calls),
+        "RESULTS": json.dumps(stub_results or {}),
+        "DEFAULT_RESULT": json.dumps(STUB_RESULT),
         "GITHUB_OUTPUT": str(output),
         "GITHUB_STEP_SUMMARY": str(summary),
         "GITHUB_WORKSPACE": str(PROJECT_ROOT),
@@ -324,6 +330,43 @@ class TestOwnerRouting:
         assert rc == 1
         assert rows[0]["repo"] == "plan-marshall/plan-marshall-mcp"
         assert rows[0]["status"] == "no_result"
+
+    def test_an_error_the_script_reports_fails_the_leg_and_spares_its_siblings(
+        self, tmp_path, workflow, job_name, release_job, script
+    ):
+        """cui-http 3.4 missed nifi-extensions this way behind a green job."""
+        error = {"status": "error", "pr_url": None, "error": "No pom.xml defines the property version.cui.http"}
+        rc, calls, rows, summary, log = _run_update(
+            tmp_path,
+            workflow,
+            job_name,
+            "cuioss",
+            [_consumer("nifi-extensions"), _consumer("cuioss-parent-pom")],
+            stub_results={"nifi-extensions": error},
+        )
+        assert rc == 1
+        assert [_option(call, "--repo") for call in calls] == ["nifi-extensions", "cuioss-parent-pom"]
+        assert rows == [
+            {"repo": "cuioss/nifi-extensions", **error},
+            {"repo": "cuioss/cuioss-parent-pom", **STUB_RESULT},
+        ]
+        assert "::error::cuioss/nifi-extensions: No pom.xml defines the property version.cui.http" in log
+        assert "| cuioss/nifi-extensions | :x: Error | No pom.xml defines the property" in summary
+
+    @pytest.mark.parametrize("status", ["no_changes", "pr_created", "pr_auto_merge_failed"])
+    def test_a_result_that_is_no_error_keeps_the_leg_green(
+        self, tmp_path, workflow, job_name, release_job, script, status
+    ):
+        rc, calls, rows, summary, log = _run_update(
+            tmp_path,
+            workflow,
+            job_name,
+            "cuioss",
+            [_consumer("cui-http")],
+            stub_results={"cui-http": {"status": status, "pr_url": None, "error": None}},
+        )
+        assert rc == 0, log
+        assert rows[0]["status"] == status
 
 
 @pytest.mark.skipif(shutil.which("bash") is None or shutil.which("jq") is None, reason="needs bash and jq")
