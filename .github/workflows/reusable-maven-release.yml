@@ -129,7 +129,7 @@ jobs:
 
       - name: Evaluate release guard
         id: guard
-        uses: cuioss/cuioss-organization/.github/actions/release-guard@bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+        uses: cuioss/cuioss-organization/.github/actions/release-guard@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
 
   # Builds, tags and stages the release, and is given no secret. A Maven build runs
   # third-party code, and code that runs in a job can read every secret of that job; so
@@ -156,7 +156,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
@@ -320,7 +320,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
@@ -333,7 +333,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+          ref: 3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
           sparse-checkout: workflow-scripts
           path: .cuioss-organization
 
@@ -459,7 +459,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+          ref: 3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
           sparse-checkout: workflow-scripts
 
       - name: Wait for Maven Central
@@ -573,7 +573,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cuioss/cuioss-organization
-          ref: bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+          ref: 3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
           sparse-checkout: workflow-scripts
 
       # Everything that originates in project.yml reaches the shell through `env:` and jq,

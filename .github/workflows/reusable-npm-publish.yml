@@ -53,7 +53,7 @@ jobs:
 
       - name: Evaluate release guard
         id: guard
-        uses: cuioss/cuioss-organization/.github/actions/release-guard@bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+        uses: cuioss/cuioss-organization/.github/actions/release-guard@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
 
   # Runs the tests, and is given no secret: tests run third-party code, and code that runs in a
   # job can read every secret of that job. See "Publishing: Builds and Keys in Separate Jobs"
@@ -77,7 +77,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
@@ -132,7 +132,7 @@ jobs:
 
       - name: Read project.yml configuration
         id: config
-        uses: cuioss/cuioss-organization/.github/actions/read-project-config@bf447e843a083685f07107aae5060310bd4dd15b # v0.53.0
+        uses: cuioss/cuioss-organization/.github/actions/read-project-config@3a4d81cdb67d9f59cf1f0cb992b1e86f3fe2e461 # v0.54.0
         with:
           caller-inputs: ${{ toJSON(inputs) }}
 
