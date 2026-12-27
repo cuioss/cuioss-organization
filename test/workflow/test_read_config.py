@@ -342,7 +342,6 @@ class TestConsumerMatrix:
             _parse_output(result.stdout)["consumers"] == "cui-http plan-marshall/plan-marshall-mcp:cui-quarkus-parent"
         )
 
-    @pytest.mark.skip(reason="0.53.0 goes to the template only; the next release brings back the list and this test")
     def test_this_repositorys_own_list_routes_the_plan_marshall_repositories_to_their_organisation(self):
         result = run_script(SCRIPT_PATH, "--config", str(PROJECT_ROOT / ".github/project.yml"))
         assert result.returncode == 0
