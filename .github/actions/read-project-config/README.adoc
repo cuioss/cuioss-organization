@@ -22,7 +22,7 @@ Parses `.github/project.yml` and outputs configuration values with sensible defa
 
 - name: Read project.yml configuration
   id: config
-  uses: cuioss/cuioss-organization/.github/actions/read-project-config@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0
+  uses: cuioss/cuioss-organization/.github/actions/read-project-config@7a0807a52678f0f1d56a40897bf1d07cb4cf002e # v0.54.1
 
 - name: Use configuration
   run: |
@@ -34,7 +34,7 @@ Parses `.github/project.yml` and outputs configuration values with sensible defa
 
 [source,yaml]
 ----
-- uses: cuioss/cuioss-organization/.github/actions/read-project-config@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0
+- uses: cuioss/cuioss-organization/.github/actions/read-project-config@7a0807a52678f0f1d56a40897bf1d07cb4cf002e # v0.54.1
   id: config
   with:
     config-path: 'custom/path/project.yml'
@@ -48,7 +48,7 @@ A reusable workflow passes its own inputs, and the action decides the effective 
 ----
 - name: Read project.yml configuration
   id: config
-  uses: cuioss/cuioss-organization/.github/actions/read-project-config@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0
+  uses: cuioss/cuioss-organization/.github/actions/read-project-config@7a0807a52678f0f1d56a40897bf1d07cb4cf002e # v0.54.1
   with:
     caller-inputs: ${{ toJSON(inputs) }}
 ----
@@ -343,7 +343,7 @@ custom:
 
 [source,yaml]
 ----
-- uses: cuioss/cuioss-organization/.github/actions/read-project-config@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0
+- uses: cuioss/cuioss-organization/.github/actions/read-project-config@7a0807a52678f0f1d56a40897bf1d07cb4cf002e # v0.54.1
   id: config
 
 - name: Run E2E tests
