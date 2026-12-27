@@ -591,14 +591,15 @@ jobs:
           echo "## Integration Test Reports" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Artifact:** \`$REPORT_DIRNAME\`" >> $GITHUB_STEP_SUMMARY
-          # List assembled report contents
+          # List assembled report contents. `if` and not `&&`: a report without logs would end the
+          # last loop, and with it this step, with the status of the comparison that found none.
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Contents:**" >> $GITHUB_STEP_SUMMARY
           for entry in "$REPORT_DIR"/*/; do
-            [ -d "$entry" ] && echo "- \`$(basename "$entry")\`" >> $GITHUB_STEP_SUMMARY
+            if [ -d "$entry" ]; then echo "- \`$(basename "$entry")\`" >> $GITHUB_STEP_SUMMARY; fi
           done
           for entry in "$REPORT_DIR"/logs/*; do
-            [ -f "$entry" ] && echo "- \`logs/$(basename "$entry")\`" >> $GITHUB_STEP_SUMMARY
+            if [ -f "$entry" ]; then echo "- \`logs/$(basename "$entry")\`" >> $GITHUB_STEP_SUMMARY; fi
           done
 
       # SAVE ON FAILURE TOO. actions/cache saves only in the post step of a successful job, so a

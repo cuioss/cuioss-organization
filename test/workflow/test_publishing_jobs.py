@@ -371,6 +371,36 @@ REPORT = "it-2026-12-26-1826-0730"
 
 
 @pytest.mark.parametrize(
+    ("files", "listed"),
+    [
+        (["failsafe-reports/it.xml", "logs/it.log"], ["failsafe-reports", "logs", "logs/it.log"]),
+        (["failsafe-reports/it.xml"], ["failsafe-reports"]),
+        (["index.html"], []),
+        (["logs/deeper/it.log"], ["logs"]),
+    ],
+    ids=["reports-and-logs", "no-logs", "neither", "no-log-file"],
+)
+def test_the_summary_lists_what_the_report_has(tmp_path, files, listed):
+    """Most callers collect no logs. That must not fail a job whose tests have passed."""
+    for name in files:
+        (tmp_path / REPORT / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / REPORT / name).write_text("x")
+    steps = _load(INTEGRATION_TESTS)["jobs"]["test"]["steps"]
+    step = next(step for step in steps if step.get("name") == "Generate step summary")
+    values = {
+        "steps.assemble-reports.outputs.report-dirname": REPORT,
+        "steps.assemble-reports.outputs.report-dir": str(tmp_path / REPORT),
+    }
+
+    result = _run_step(step, values, tmp_path, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
+
+    assert result.returncode == 0, result.stderr
+    summary = (tmp_path / "summary.md").read_text().splitlines()
+    assert f"**Artifact:** `{REPORT}`" in summary
+    assert summary[summary.index("**Contents:**") + 1 :] == [f"- `{name}`" for name in listed]
+
+
+@pytest.mark.parametrize(
     ("dirname", "accepted"),
     [
         (REPORT, True),
