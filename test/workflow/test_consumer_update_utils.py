@@ -148,17 +148,13 @@ class TestFindOpenPrsByBranchPrefix:
         requested = mock_gh.call_args.args[0]
         assert set(requested[requested.index("--json") + 1].split(",")) == set(prs[0])
 
+    @pytest.mark.parametrize(
+        "answer", [MagicMock(returncode=1, stderr="API error"), MagicMock(returncode=0, stdout="not json")]
+    )
     @patch("consumer_update_utils.run_gh")
-    def test_returns_empty_on_error(self, mock_gh):
-        mock_gh.return_value = MagicMock(returncode=1, stderr="API error")
-        result = utils.find_open_prs_by_branch_prefix("cuioss/test-repo", "chore/")
-        assert result == []
-
-    @patch("consumer_update_utils.run_gh")
-    def test_returns_empty_on_invalid_json(self, mock_gh):
-        mock_gh.return_value = MagicMock(returncode=0, stdout="not json")
-        result = utils.find_open_prs_by_branch_prefix("cuioss/test-repo", "chore/")
-        assert result == []
+    def test_no_answer_is_not_the_same_as_no_prs(self, mock_gh, answer):
+        mock_gh.return_value = answer
+        assert utils.find_open_prs_by_branch_prefix("cuioss/test-repo", "chore/") is None
 
     @patch("consumer_update_utils.run_gh")
     def test_no_matching_prs(self, mock_gh):
@@ -210,9 +206,10 @@ class TestCloseStalePrs:
         assert len(closed) == 1
         assert closed[0] == "https://github.com/org/repo/pull/1"
 
+    @pytest.mark.parametrize("found", [[], None])
     @patch("consumer_update_utils.find_open_prs_by_branch_prefix")
-    def test_no_stale_prs(self, mock_find):
-        mock_find.return_value = []
+    def test_no_stale_prs(self, mock_find, found):
+        mock_find.return_value = found
         closed = utils.close_stale_prs("cuioss/test-repo", "chore/update-", "Superseded")
         assert closed == []
 

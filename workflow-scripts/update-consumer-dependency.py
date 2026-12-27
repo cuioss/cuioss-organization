@@ -297,6 +297,9 @@ def update_consumer_dependency(
         # A release can be propagated late, repeated, or come from a maintenance branch. It must neither
         # take the consumer back to an older version nor replace the PR for a newer one.
         open_prs = find_open_prs_by_branch_prefix(full_repo, branch_prefix)
+        if open_prs is None:
+            print("::endgroup::")
+            return make_result(STATUS_ERROR, error="Could not find out which PRs are open")
         versions = [old_version or new_version, *(pr["headRefName"].removeprefix(branch_prefix) for pr in open_prs)]
         newest = max(versions, key=version_key)
         if version_key(newest) > version_key(new_version):

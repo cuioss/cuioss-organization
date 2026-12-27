@@ -67,6 +67,8 @@ SECRETS = ("OSS_SONATYPE_USERNAME", "OSS_SONATYPE_PASSWORD", "GPG_PRIVATE_KEY", 
 
 # What follows <artifactId>-<version> in the name of an artifact: ".pom", "-sources.jar".
 SUFFIX = re.compile(r"(?:-(?P<classifier>[A-Za-z0-9_-]+))?\.(?P<extension>(?:tar\.)?[A-Za-z0-9]+)")
+# The extension of the main file, where it is not the packaging itself.
+EXTENSIONS = dict.fromkeys(("bundle", "ejb", "maven-archetype", "maven-plugin"), "jar")
 # What the staging directory holds besides the artifacts. None of it is published.
 BY_PRODUCT = re.compile(r"\.index|_remote\.repositories|maven-metadata[A-Za-z-]*\.xml|.+\.(?:md5|sha1|sha256|sha512)")
 
@@ -124,8 +126,7 @@ def staged_artifacts(staged: Path, modules: list[Module]) -> dict[Module, dict[s
         suffixes = artifacts.get(module, {})
         if ".pom" not in suffixes and (suffixes or not module.optional):
             missing.append(f"the POM of {module}")
-        # The main file has the name of the packaging as its extension, or .jar like that of a maven-plugin.
-        elif suffixes and not {".jar", f".{module.packaging}"} & suffixes.keys():
+        elif suffixes and f".{EXTENSIONS.get(module.packaging, module.packaging)}" not in suffixes:
             missing.append(f"the {module.packaging} of {module}")
     if missing:
         raise PublishError(

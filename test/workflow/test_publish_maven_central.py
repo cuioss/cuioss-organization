@@ -272,7 +272,15 @@ class TestStagedArtifacts:
 
     @pytest.mark.parametrize("optional", [False, True])
     @pytest.mark.parametrize(
-        ("packaging", "suffix"), [("jar", "-sources.jar"), ("jar", ".txt"), ("jar", ".nar"), ("nar", ".war")]
+        ("packaging", "suffix"),
+        [
+            ("jar", "-sources.jar"),
+            ("jar", ".txt"),
+            ("jar", ".nar"),
+            ("nar", ".jar"),
+            ("war", ".jar"),
+            ("maven-plugin", ".txt"),
+        ],
     )
     def test_refuses_a_module_without_its_main_file(self, mod, tmp_path, packaging, suffix, optional):
         """Its POM would be published as a new build, and the file of the previous build would still be the latest."""
@@ -282,7 +290,8 @@ class TestStagedArtifacts:
             mod.staged_artifacts(staged, [APP._replace(packaging=packaging, optional=optional)])
 
     @pytest.mark.parametrize(
-        ("packaging", "suffix"), [("jar", ".jar"), ("nar", ".nar"), ("war", ".war"), ("maven-plugin", ".jar")]
+        ("packaging", "suffix"),
+        [("jar", ".jar"), ("nar", ".nar"), ("war", ".war"), ("maven-plugin", ".jar"), ("bundle", ".jar")],
     )
     def test_the_main_file_depends_on_the_packaging(self, mod, tmp_path, packaging, suffix):
         app = APP._replace(packaging=packaging)

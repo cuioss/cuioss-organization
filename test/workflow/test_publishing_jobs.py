@@ -467,7 +467,13 @@ def pages(deploy_reports, tmp_path):
 
 
 def test_a_report_is_published_and_the_oldest_one_removed(pages, deploy_reports, tmp_path):
-    kept = ("demo/it-2026-02-01-0000-0000", "demo/it-extra-2026-01-01-0000-0000", "demo/benchmarks", "other")
+    kept = (
+        "demo/it-2026-02-01-0000-0000",
+        "demo/it-2025-extra-2026-01-01-0000-0000",
+        "demo/it-extra-2026-01-01-0000-0000",
+        "demo/benchmarks",
+        "other",
+    )
     git = pages("demo/it-2026-01-01-0000-0000", *kept)
     (deploy_reports.reports / REPORT / "logs").mkdir(parents=True)
     (deploy_reports.reports / REPORT / "logs" / "it.log").write_text("new")
@@ -479,6 +485,7 @@ def test_a_report_is_published_and_the_oldest_one_removed(pages, deploy_reports,
     assert git("ls-tree", "-r", "--name-only", "main").split() == [
         "demo/benchmarks/index.html",
         "demo/index.html",
+        "demo/it-2025-extra-2026-01-01-0000-0000/index.html",
         "demo/it-2026-02-01-0000-0000/index.html",
         f"demo/{REPORT}/logs/it.log",
         "demo/it-extra-2026-01-01-0000-0000/index.html",

@@ -634,9 +634,10 @@ job fails, because it has no credentials to upload with. The publishing job then
 
 * reads the modules and their version from the POMs of its own checkout, and publishes nothing at
   all if a single staged file is not an artifact of one of these modules at this version, or if a
-  module, its POM or its main file is missing (`publish-maven-central.py`). The main file is the
-  `.jar`, or the one named after the packaging, like a `.nar`. Group, artifact and version have to be
-  written out there or inherited: an expression like `${revision}` is refused;
+  module, its POM or its main file is missing (`publish-maven-central.py`). The main file has the
+  packaging as its extension, like `.nar`, and `.jar` for `bundle`, `ejb`, `maven-archetype` and
+  `maven-plugin`. Group, artifact and version have to be written out there or inherited: an
+  expression like `${revision}` is refused;
 * computes the checksums and signs, uploads, and for a release waits until Central has validated it;
 * accepts, for a release, only the two commits `release:prepare` makes, with nothing changed but
   versions in POMs, and creates the tag itself (`release-commits.py`). The root POM needs an `<scm>`
@@ -1205,7 +1206,7 @@ dependency-propagation:
 3. For each consumer repo of that owner, it clones the repo, updates the POM version, creates a PR, and enables auto-merge
 4. Stale PRs from previous version updates are automatically closed with a "Superseded" comment
 
-A consumer never goes back: if it already uses a higher version, or has an open PR for one, it is left as it is and reported as "No Changes". PRs from forks do not count, and are not closed as outdated either.
+A consumer never goes back: if it already uses a higher version, or has an open PR for one, it is left as it is and reported as "No Changes". PRs from forks do not count, and are not closed as outdated either. If GitHub does not say which PRs are open, the consumer is left as it is too, and reported as an error.
 
 **Consumers in another organisation:**
 

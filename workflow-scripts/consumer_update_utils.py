@@ -223,7 +223,7 @@ def make_result(
     return result
 
 
-def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[dict]:
+def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[dict] | None:
     """Find open PRs whose head branch starts with the given prefix.
 
     A PR from a fork is left out. Anyone can open one, from a branch of any name.
@@ -233,7 +233,7 @@ def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[d
         branch_prefix: Branch name prefix to match (e.g. "chore/update-org-workflows-")
 
     Returns:
-        List of dicts with number, url, headRefName, isCrossRepository fields.
+        List of dicts with number, url, headRefName, isCrossRepository fields, or None if GitHub gave no answer.
     """
     result = run_gh(
         [
@@ -246,18 +246,18 @@ def find_open_prs_by_branch_prefix(full_repo: str, branch_prefix: str) -> list[d
             "--json",
             "number,url,headRefName,isCrossRepository",
             "--limit",
-            "50",
+            "1000",
         ],
         check=False,
     )
     if result.returncode != 0:
         print(f"::warning::Failed to list PRs for {full_repo}: {result.stderr}")
-        return []
+        return None
 
     try:
         prs = json.loads(result.stdout)
     except json.JSONDecodeError:
-        return []
+        return None
 
     return [
         pr for pr in prs if pr.get("isCrossRepository") is False and pr.get("headRefName", "").startswith(branch_prefix)
@@ -283,7 +283,7 @@ def close_stale_prs(
     Returns:
         List of closed PR URLs.
     """
-    stale_prs = find_open_prs_by_branch_prefix(full_repo, branch_prefix)
+    stale_prs = find_open_prs_by_branch_prefix(full_repo, branch_prefix) or []
     closed = []
 
     for pr in stale_prs:

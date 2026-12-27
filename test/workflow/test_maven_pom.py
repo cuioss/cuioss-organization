@@ -143,8 +143,10 @@ def test_knows_which_modules_are_not_published(repository, pom, content, optiona
         ("2.4.0-beta.2", "2.4.0-beta.10"),
         ("2.4.0-Beta.10", "2.4.0-RC1"),
         ("2.4.0-RC1", "2.4.1-beta"),
+        ("2.4.0", "2.4.0-1beta"),
         ("v9.9", "0.1"),
-        ("stubs-3.0", "0.0"),
+        ("stubs-3.0", "0.0-beta.1"),
+        ("0.0-beta.1", "0.0"),
     ],
 )
 def test_a_higher_version_is_told_from_a_lower_one(lower, higher):

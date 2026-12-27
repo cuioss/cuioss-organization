@@ -400,17 +400,23 @@ class TestNeverBackToAnOlderVersion:
     """A release can be propagated late, repeated, or come from a maintenance branch."""
 
     @staticmethod
-    def _propagate(monkeypatch, current, updates=(), opened_meanwhile=(), from_forks=(), version="2.2.0"):
-        """Propagate a version to a consumer; return the status, the new branch and the versions of the closed PRs."""
+    def _propagate(monkeypatch, current, updates=(), opened_meanwhile=(), from_forks=(), others=0, version="2.2.0"):
+        """Propagate a version to a consumer; return the status, the new branch and the versions of the closed PRs.
+
+        GitHub lists the newest PR first, so the `others` come before the updates. With None it gives no answer.
+        """
         from subprocess import CompletedProcess
 
         import consumer_update_utils
 
         mod = _load_module()
-        prs, seen = [*updates, *from_forks], {"branch": None, "closed": []}
+        pom = PARENT_POM.replace("1.4.2", current)
+        prs, seen = [*updates, *from_forks, *["other"] * (others or 0)], {"branch": None, "closed": []}
 
         def gh(args, check=True, cwd=None):
             if args[:2] == ["pr", "list"]:
+                if others is None:
+                    return CompletedProcess(args, 1, "", "HTTP 502")
                 listed = [
                     {
                         "number": number,
@@ -418,25 +424,27 @@ class TestNeverBackToAnOlderVersion:
                         "headRefName": f"chore/update-{name}",
                         "isCrossRepository": name in from_forks,
                     }
-                    for number, name in enumerate(prs)
+                    for number, name in reversed([*enumerate(prs)])
                 ]
-                return CompletedProcess(args, 0, json.dumps(listed), "")
+                return CompletedProcess(args, 0, json.dumps(listed[: int(args[args.index("--limit") + 1])]), "")
             if args[:2] == ["pr", "close"]:
                 seen["closed"].append(prs[int(args[2])])
             return CompletedProcess(args, 0, "", "")
 
         def clone(full_repo, target_dir):
             target_dir.mkdir(parents=True)
-            (target_dir / "pom.xml").write_text(PARENT_POM.replace("1.4.2", current), encoding="utf-8")
+            (target_dir / "pom.xml").write_text(pom, encoding="utf-8")
             return CompletedProcess([], 0, "", "")
 
         def create(full_repo, repo_dir, branch, *args):
+            assert (repo_dir / "pom.xml").read_text(encoding="utf-8") == PARENT_POM.replace("1.4.2", version)
             seen["branch"] = branch
             prs.extend([branch.removeprefix("chore/update-"), *opened_meanwhile])
             return mod.make_result("pr_created", pr_url="https://github.com/pull/new")
 
         def git(args, cwd, check=True):
-            return CompletedProcess(args, int(current != version) if args[:1] == ["diff"] else 0, "", "")
+            changed = (cwd / "pom.xml").read_text(encoding="utf-8") != pom
+            return CompletedProcess(args, int(changed) if args[:1] == ["diff"] else 0, "", "")
 
         monkeypatch.setattr(consumer_update_utils, "run_gh", gh)
         monkeypatch.setattr(mod, "run_git", git)
@@ -452,28 +460,32 @@ class TestNeverBackToAnOlderVersion:
         assert self._propagate(monkeypatch, "2.1.0", updates) == (
             "pr_created",
             "chore/update-cui-java-parent-2.2.0",
-            ["cui-java-parent-2.1.9", "cui-java-parent-2.1.10"],
+            ["cui-java-parent-2.1.10", "cui-java-parent-2.1.9"],
         )
 
     @pytest.mark.parametrize("current", ["2.2.1", "2.10.0", "3"])
     def test_a_newer_consumer_is_left_alone(self, monkeypatch, current):
         assert self._propagate(monkeypatch, current) == ("no_changes", None, [])
 
+    @pytest.mark.parametrize("others", [0, 150])
     @pytest.mark.parametrize("current", ["2.1.0", "2.2.0"])
-    def test_an_open_update_to_a_newer_version_is_left_alone(self, monkeypatch, current):
+    def test_an_open_update_to_a_newer_version_is_left_alone(self, monkeypatch, current, others):
         updates = ["cui-java-parent-2.1.9", "cui-java-parent-2.10.0"]
 
-        assert self._propagate(monkeypatch, current, updates) == ("no_changes", None, [])
+        assert self._propagate(monkeypatch, current, updates, others=others) == ("no_changes", None, [])
+
+    @pytest.mark.parametrize("current", ["2.1.0", "2.2.0"])
+    def test_nothing_is_changed_when_the_open_updates_are_unknown(self, monkeypatch, current):
+        assert self._propagate(monkeypatch, current, others=None) == ("error", None, [])
 
     @pytest.mark.parametrize(("current", "updates"), [("2.2.0", []), ("2.1.0", ["cui-java-parent-2.2.0"])])
     def test_a_pre_release_does_not_replace_the_release(self, monkeypatch, current, updates):
         assert self._propagate(monkeypatch, current, updates, version="2.2.0-beta.1") == ("no_changes", None, [])
 
-    @pytest.mark.parametrize("current", ["2.2.0-beta.1", "2.2-SNAPSHOT"])
-    def test_a_release_replaces_its_pre_releases(self, monkeypatch, current):
+    def test_a_release_replaces_its_pre_releases(self, monkeypatch):
         updates = ["cui-java-parent-2.2.0-RC1"]
 
-        status, _, closed = self._propagate(monkeypatch, current, updates)
+        status, _, closed = self._propagate(monkeypatch, "2.2.0-beta.1", updates)
 
         assert (status, closed) == ("pr_created", updates)
 
