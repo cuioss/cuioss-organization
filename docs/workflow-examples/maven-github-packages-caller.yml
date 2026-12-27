@@ -46,7 +46,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: read       # covering-run-check job verifies a covering run exists (see #243, #279)
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@57bfb3f8f6dc94574b58f91759fde6741e427dbb # v0.53.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-build.yml@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -60,4 +60,4 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@57bfb3f8f6dc94574b58f91759fde6741e427dbb # v0.53.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-maven-github-packages-deploy.yml@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0

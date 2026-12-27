@@ -19,7 +19,7 @@ name: Dependabot Auto-merge (Reusable)
 #     pull_request:
 #   jobs:
 #     auto-merge:
-#       uses: cuioss/cuioss-organization/.github/workflows/reusable-dependabot-auto-merge.yml@57bfb3f8f6dc94574b58f91759fde6741e427dbb # v0.53.0 # <version>
+#       uses: cuioss/cuioss-organization/.github/workflows/reusable-dependabot-auto-merge.yml@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0 # <version>
 
 on:
   workflow_call:
