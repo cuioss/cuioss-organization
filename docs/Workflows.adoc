@@ -1245,7 +1245,7 @@ legs are unaffected.
 * `parent` — Updates the `<parent><version>` in the consumer's root `pom.xml`. No property hints needed.
 * `dependency` — Updates a named version property across all POM files. Each consumer entry **must** include a `:property-name` suffix (e.g., `cuioss-parent-pom:version.cui.test.juli.logger`).
 
-`wait-for-maven-central` uses `continue-on-error: true`. `propagate-to-consumers` deliberately does not: the artifact is already published when it runs, so it cannot block the release, but a consumer that did not get its PR is a failure that has to be visible.
+`wait-for-maven-central` uses `continue-on-error: true`. `propagate-to-consumers` deliberately does not: the artifact is already published when it runs, so it cannot block the release, but a consumer that did not get its PR is a failure that has to be visible. The leg is therefore red when the update script reports an error for a consumer, for example because no `pom.xml` there defines the named property, and the other consumers of the leg are still updated. Remove an entry from `consumers` when that repository no longer sets the version itself.
 
 With `maven-build.deploy-target: github-packages`, `wait-for-maven-central` is skipped and the artifact is *not* yet published when `propagate-to-consumers` runs — see <<Releasing to GitHub Packages>>.
 

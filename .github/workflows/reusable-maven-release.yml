@@ -693,6 +693,12 @@ jobs:
               RESULT_LINE=$(jq -nc --arg error "${REASON:-no output}" \
                 '{status: "no_result", error: $error}')
               PROPAGATION_FAILED=1
+            elif [ "$(jq -r '.status' <<<"$RESULT_LINE")" = "error" ]; then
+              # The script ran and says that this consumer got no PR. That is as much a
+              # miss as no result at all: cui-http 3.4 did not reach nifi-extensions, whose
+              # POM lacked the named property, and the job was green.
+              echo "::error::$OWNER/$REPO: $(jq -r '.error // "unknown"' <<<"$RESULT_LINE")"
+              PROPAGATION_FAILED=1
             fi
 
             record_result "$OWNER/$REPO" "$RESULT_LINE"
