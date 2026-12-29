@@ -1,3 +1,7 @@
+---
+description: "Release cuioss-organization: bump the version, merge the release PR, run the Release workflow and verify the consumer PRs"
+---
+
 # release
 
 Trigger a release of cuioss-organization by bumping `current-version` in `project.yml`, merging the PR, and monitoring the release workflow.
@@ -59,30 +63,21 @@ Trigger a release of cuioss-organization by bumping `current-version` in `projec
    - For each consumer, check for open/merged PRs from cuioss-release-bot:
      `gh pr list --repo cuioss/{consumer} --search "author:app/cuioss-release-bot" --json number,title,state -q '.[]'`
      For a consumer in another organisation the author is that organisation's bot: `gh pr list --repo {owner}/{repo} --search "author:app/{owner}-release-bot" …`
-   - **Ignore `license/cla` when triaging OPEN PRs — it is expected noise, not a blocker.** The cla-assistant check sits `pending` ("Contributor License Agreement is not signed yet") on *every* cuioss-release-bot PR org-wide, because a GitHub App bot never signs a CLA. It is **not a required check**, so PRs merge with it pending (confirmed: `cui-http`, `plan-marshall`, and others have merged this way). When deciding whether a PR is genuinely blocked vs. still running, filter it out:
+   - **Ignore `license/cla` when triaging OPEN PRs — it is expected noise, not a blocker.** The cla-assistant check sits `pending` ("Contributor License Agreement is not signed yet") on every cuioss-release-bot PR, because a GitHub App bot never signs a CLA. It is not a required check, so PRs merge with it pending. When deciding whether a PR is blocked or still running, filter it out:
      ```
      gh pr checks {pr} --repo cuioss/{consumer} | awk -F'\t' '$2!="pass" && $2!="skipping"' | grep -v 'license/cla'
      ```
-     Treating `license/cla` as blocking wastes a full poll cycle making green PRs look stuck — do not wait on it and do not report it as a problem.
+     Do not wait on it and do not report it as a problem.
    - If any PRs are still OPEN, check their status checks (minus `license/cla`, per above). If a required check failed with an infrastructure error (not a real build failure), re-run it: `gh run rerun {run-id} --repo cuioss/{consumer} --failed`
-   - Wait and re-check until all PRs are merged (poll every 45s for up to 20 minutes — see the CI-duration table below; 5 minutes is far too short for the integration/e2e consumers)
-   - **Do NOT diagnose a stuck PR from `mergeStateStatus` + `autoMergeRequest`.** `UNSTABLE` + `autoMergeRequest == null` is **not** evidence that auto-merge was refused. That exact pair is also what a perfectly healthy PR reports while it is mid-flight, and — critically — what a PR reports once it has **entered a merge queue**, because entering the queue consumes the auto-merge request and nulls the field. In the v0.22.0 release every consumer PR passed through this state and every one of them merged on its own; reading it as the #192 scenario produced a false diagnosis and a pointless escalation to the user.
-   - **Give CI time before concluding anything.** Consumers differ by ~5x in wall-clock because of which extra workflows they run. Measured at v0.22.0:
-
-     | Consumer profile | Extra workflows | Slowest check |
-     |------------------|-----------------|---------------|
-     | build-only (most repos, e.g. `cui-java-tools`, `cui-http`) | CodeQL | ~2 min |
-     | `nifi-extensions` | `integration-tests`, `e2e-tests` | ~11 min |
-     | `TokenSheriff` | `integration-tests`, `e2e-tests`, JMH benchmarks | ~9 min + JMH |
-     | `API-Sheriff` | `integration-tests` | **~15 min** |
-
-     Poll for at least **20 minutes** before treating any PR as needing intervention. A PR with pending checks is not stuck, it is slow.
+   - Wait and re-check until all PRs are merged (poll every 45s for up to 20 minutes; 5 minutes is far too short for the integration/e2e consumers, see below)
+   - **Do not diagnose a stuck PR from `mergeStateStatus` + `autoMergeRequest`.** `UNSTABLE` + `autoMergeRequest == null` is not evidence that auto-merge was refused: a healthy PR reports the same pair while mid-flight, and also once it has entered a merge queue, because entering the queue consumes the auto-merge request and nulls the field.
+   - **Give CI time before concluding anything.** Build-only consumers take about 2 minutes. Those that also run integration or E2E suites (`API-Sheriff`, `nifi-extensions`, `TokenSheriff`) take up to about 15. Poll for at least **20 minutes** before treating any PR as needing intervention. A PR with pending checks is not stuck, it is slow.
    - **When a PR really has been green and idle past that window, probe with the merge command itself — do not pre-judge.** `gh pr merge` is idempotent and self-diagnosing: it either lands the PR or tells you the PR was already on its way.
      ```
      gh pr merge {pr} --repo cuioss/{consumer} --squash
      ```
-     - `"already queued to merge"` → auto-merge was working all along; the #192 diagnosis was wrong. Poll `state` until `MERGED`, do not re-issue.
-     - Merge succeeds → this was a genuine #192 case (auto-merge refused for an unstable status and never re-enabled).
+     - `"already queued to merge"` → auto-merge was working all along. Poll `state` until `MERGED`, do not re-issue.
+     - Merge succeeds → auto-merge had been refused for an unstable status and never re-enabled.
      - **Omit `--delete-branch`.** On a repo with a merge queue `gh` rejects the whole command with `Cannot use -d or --delete-branch when merge queue enabled`. The queue deletes the branch itself.
    - **`gh pr merge` may be blocked by the permission classifier.** If it is, do not try to grant yourself the permission — writing `.claude/settings.local.json` is blocked via both Bash and the Write tool by design. Report the blocked PRs to the user with links and let them decide. Given the point above, they are usually merging on their own anyway, so re-poll before escalating.
    - **Detect stuck PRs (missing push event):** For any PR still OPEN after polling, check if the `build` check is `SKIPPED` and no `push`-event Maven Build run exists for the branch:
@@ -100,8 +95,8 @@ Trigger a release of cuioss-organization by bumping `current-version` in `projec
      - For each workflow file, fetch content and grep for `cuioss-organization`: `gh api repos/cuioss/{consumer}/contents/{path} --jq '.content' | base64 -d | grep "cuioss-organization"`
      - Every `uses:` reference must contain `@{tag-sha} # v{new-version}`
    - Report mismatches per repo. If a consumer still shows old SHA, its PR likely hasn't merged yet — wait and retry.
-   - **Note on the tag SHA:** since #193, the *consumer-facing* ref (what consumers pin) is the **tag** commit, which is one commit *after* the release commit. `git rev-parse v{new-version}^{commit}` returns the correct value to match against. Do not expect it to equal the `release: prepare` commit SHA — the tag deliberately lands on the later `pin internal action references` commit.
-   - **Prefer a small Python script over a shell one-liner for this fan-out.** Base64-decoding, regex-matching a SHA, skipping commented `uses:` lines, and running ~21 repos concurrently is fragile as a nested-quoted Bash pipe (it silently produced no output in one run). A `ThreadPoolExecutor` over `gh api` calls that flags any ref whose SHA ≠ the tag SHA is more reliable and easier to read.
+   - **Note on the tag SHA:** the *consumer-facing* ref (what consumers pin) is the **tag** commit, which is one commit *after* the release commit. `git rev-parse v{new-version}^{commit}` returns the correct value to match against. Do not expect it to equal the `release: prepare` commit SHA — the tag deliberately lands on the later `pin internal action references` commit.
+   - **Prefer a small Python script over a shell one-liner for this fan-out.** Base64-decoding, regex-matching a SHA, skipping commented `uses:` lines, and running all consumers concurrently is fragile as a nested-quoted Bash pipe (it can silently produce no output). A `ThreadPoolExecutor` over `gh api` calls that flags any ref whose SHA ≠ the tag SHA is more reliable and easier to read.
 
 9. **Report**
    - Display summary:
@@ -128,9 +123,7 @@ Trigger a release of cuioss-organization by bumping `current-version` in `projec
 
 - **NEVER manually tag or create releases** — always use this workflow so `update-workflow-references.py` runs correctly
 - The release workflow is `workflow_dispatch` — it must be triggered explicitly after the version PR merges
-- Use parallel Task agents for batch-checking consumer repos to speed up verification
-- **`license/cla` is permanent noise on release-bot PRs** — it is `pending` on every cuioss-release-bot PR (a bot cannot sign a CLA), is not a required check, and never blocks merge. Never wait on it or report it as a problem. If you want it to stop being noise, allowlist `cuioss-release-bot` in cla-assistant — but that is a repo-config change, out of scope for the release itself.
-- **Consumer PRs merge themselves. Assume that first.** The default and overwhelmingly common outcome is that every consumer PR lands via its own auto-merge / merge queue with no help. Slow consumers (`API-Sheriff`, `nifi-extensions`, `TokenSheriff`) just take up to ~15 minutes because they run integration/e2e suites. Patience is the correct action; intervention is the exception.
-- **`UNSTABLE` + `autoMergeRequest == null` does not mean auto-merge was refused.** It is the normal reading for a PR mid-flight *and* for a PR that has already entered a merge queue (queue entry nulls the field). The genuine #192 case — auto-merge refused for an unstable status and never re-enabled — can only be confirmed by running `gh pr merge --squash` and seeing it actually merge, rather than answer `"already queued to merge"`. Never report a stuck PR, and never escalate to the user, on the state pair alone.
+- `license/cla` stays `pending` on release-bot PRs (step 7). Allowlisting `cuioss-release-bot` in cla-assistant would end that, but it is a repo-config change outside the release.
+- **Consumer PRs merge themselves. Assume that first**, through auto-merge or the merge queue. Patience is the correct action; intervention is the exception. Never report a stuck PR, and never escalate to the user, on `UNSTABLE` + `autoMergeRequest == null` alone (step 7).
 - **Do not self-grant permissions.** If `gh pr merge` is denied by the permission classifier, writing `.claude/settings.local.json` is also blocked, via Bash *and* the Write tool. That guard is deliberate. Re-poll (the PR is probably merging anyway), then report the remaining PRs with links for the user to handle.
-- **Since #193, the release ships two internal SHAs by design.** The tagged commit pins executed composite-action refs to the *release* commit (so the artifact is fully SHA-pinned); consumer-facing refs point at the *tag*. The release workflow's "Verify commit to be tagged is fully SHA-pinned" step (`workflow-scripts/check-internal-pinning.py`) guards this — if it ever fails, the release stops before tagging and the fix is a sequencing bug, not something to bypass.
+- **The release ships two internal SHAs by design.** The tagged commit pins executed composite-action refs to the *release* commit (so the artifact is fully SHA-pinned); consumer-facing refs point at the *tag*. The release workflow's "Verify commit to be tagged is fully SHA-pinned" step (`workflow-scripts/check-internal-pinning.py`) guards this — if it ever fails, the release stops before tagging and the fix is a sequencing bug, not something to bypass.

@@ -1,3 +1,7 @@
+---
+description: "Synchronize the caller workflows and project.yml of a cuioss repository with this repository's templates"
+---
+
 # update-github-actions
 
 Synchronize GitHub Actions workflow files from this organization repository to a target repository.
@@ -36,11 +40,11 @@ Synchronize GitHub Actions workflow files from this organization repository to a
      - Also check for **old naming variants** (e.g., `maven-release.yml` for `release.yml`)
      - If exists, compare content (ignoring file name differences)
      - Identify: new files, modified files, unchanged files, **renamed files**
-   - **IMPORTANT - Path filtering**: Path filtering is now handled inside the reusable workflow
+   - **Path filtering**: Path filtering is now handled inside the reusable workflow
      via `project.yml` settings (`skip-on-docs-only`, `paths-ignore-extra`). Callers no longer
      need a `check-changes` gate job. If the target repo has an old two-job caller, simplify it
      to a single-job pattern.
-   - **IMPORTANT - Rename handling**: When a workflow file needs renaming (e.g., `maven-release.yml` → `release.yml`):
+   - **Rename handling**: When a workflow file needs renaming (e.g., `maven-release.yml` → `release.yml`):
      - Delete the old file: `rm {local-path}/.github/workflows/{old-name}.yml`
      - Create the new file with template content
      - After push, clean up ghost workflow runs from the old file:
@@ -74,18 +78,14 @@ Synchronize GitHub Actions workflow files from this organization repository to a
      - **Entry has no `cooldown`** — add the variant for its ecosystem.
      - **Entry already has a `cooldown`** — do NOT assume it is correct. If it is a
        `github-actions` or `docker` entry carrying any `semver-*-days` key, **delete
-       those keys**, keeping `default-days`. An existing block is the *likely* defect,
-       not evidence of a healthy config: earlier revisions of this command instructed
-       adding the tiered block everywhere, so repos synced under it carry a wrong
-       cooldown rather than a missing one.
+       those keys**, keeping `default-days`. An existing block is not evidence of a healthy
+       config.
    - **Do not add the `semver-*-days` keys to `github-actions` or `docker` for symmetry.**
      Dependabot rejects them for those ecosystems (`The property
      '#/updates/0/cooldown/semver-major-days' is not supported for the package
      ecosystem 'github-actions'`), and a single rejected property invalidates the
      ENTIRE file — that disables Dependabot version updates repo-wide, not just for
-     the offending entry. This exact mistake broke cuioss-organization, TokenSheriff
-     and API-Sheriff; TokenSheriff ran with version updates silently disabled for over
-     five weeks because nothing re-reports the error until the file changes again.
+     the offending entry, and nothing reports the error again until the file changes.
    - For any other ecosystem, verify support in the Dependabot configuration
      reference before adding the semver keys; when unsure, use `default-days` only.
    - This delays Dependabot PRs as a supply chain security measure (default: 3d;
@@ -153,8 +153,8 @@ Synchronize GitHub Actions workflow files from this organization repository to a
      - Stage and commit: `git -C {local-path} add .github/workflows/ .github/project.yml && git -C {local-path} commit -m "chore: update GitHub Actions workflows from cuioss-organization"`
      - Push: `git -C {local-path} push -u origin chore/update-github-actions`
      - Create PR: `gh pr create --repo cuioss/{repo-name} --head chore/update-github-actions --base main --title "chore: update GitHub Actions workflows" --body "..."`
-     - Enable auto-merge: `gh pr merge --repo cuioss/{repo-name} --auto --squash --delete-branch`
-     - Wait for merge (check every ~60s): `while gh pr view --repo cuioss/{repo-name} --json state -q '.state' | grep -q OPEN; do sleep 60; done`
+     - Enable auto-merge: `gh pr merge chore/update-github-actions --repo cuioss/{repo-name} --auto --squash` (no `--delete-branch`: a merge queue rejects it)
+     - Wait for merge (check every ~60s): `while gh pr view chore/update-github-actions --repo cuioss/{repo-name} --json state -q '.state' | grep -q OPEN; do sleep 60; done`
      - Return to main: `git -C {local-path} checkout main && git -C {local-path} pull`
 
 11. **Update Consumers List**
@@ -211,8 +211,8 @@ release:
   create-github-release: true  # Creates GitHub Release with auto-generated notes
 
 maven-build:
-  java-versions: '["21","25"]'
-  java-version: '21'
+  java-versions: '["25","27"]'
+  java-version: '25'
   enable-snapshot-deploy: true
   maven-profiles-snapshot: 'release-snapshot,javadoc'
   maven-profiles-release: 'release,javadoc'
@@ -278,7 +278,7 @@ This approach avoids forking the reusable workflows for minor repo-specific need
 - See [docs/project-yml-schema.adoc](../../docs/project-yml-schema.adoc) for full schema reference
 - See [.github/actions/read-project-config/README.adoc](../../.github/actions/read-project-config/README.adoc) for action details and custom fields
 
-## Critical: maven.yml Branch Patterns
+## maven.yml Branch Patterns
 
 The `maven.yml` push trigger lists only `main`, `release/*` and `dependabot/**`:
 
@@ -314,7 +314,7 @@ patterns to `paths-ignore-extra` in `project.yml` rather than modifying the call
 Repos whose build reads some ignored file as input (e.g. specification `.adoc` files read by
 tests) list those globs in `paths-code-extra` instead of turning `skip-on-docs-only` off.
 
-## Critical: Workflow Naming After File Rename
+## Workflow Naming After File Rename
 
 When a workflow file is renamed (e.g., `maven-release.yml` → `release.yml`), GitHub creates a **new workflow entry**. The new workflow displays as its file path (e.g., `.github/workflows/release.yml`) in the Actions sidebar until it has a **successful run**, at which point GitHub picks up the `name` field from the YAML.
 

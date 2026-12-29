@@ -1,3 +1,7 @@
+---
+description: "Find and fix repo-level secrets, duplicate community health files and missing labels in a cuioss repository"
+---
+
 # verify-org-integration
 
 Verify and fix organization integration for existing cuioss repositories.
@@ -87,8 +91,8 @@ Identifies and removes:
      - Stage and commit: `git -C ~/git/{repo-name} add -A && git -C ~/git/{repo-name} commit -m "chore: align with org-level community health files"`
      - Push: `git -C ~/git/{repo-name} push -u origin chore/align-org-health-files`
      - Create PR: `gh pr create --repo cuioss/{repo-name} --head chore/align-org-health-files --base main --title "chore: align with org-level community health files" --body "..."`
-     - Enable auto-merge: `gh pr merge --repo cuioss/{repo-name} --auto --squash --delete-branch`
-     - Wait for merge (check every ~60s): `while gh pr view --repo cuioss/{repo-name} --json state -q '.state' | grep -q OPEN; do sleep 60; done`
+     - Enable auto-merge: `gh pr merge chore/align-org-health-files --repo cuioss/{repo-name} --auto --squash` (no `--delete-branch`: a merge queue rejects it)
+     - Wait for merge (check every ~60s): `while gh pr view chore/align-org-health-files --repo cuioss/{repo-name} --json state -q '.state' | grep -q OPEN; do sleep 60; done`
      - Return to main: `git -C ~/git/{repo-name} checkout main && git -C ~/git/{repo-name} pull`
 
 10. **Report Summary**
@@ -146,7 +150,7 @@ Files inherited from `cuioss/.github` (duplicates will be flagged by script):
 Files that should remain repo-specific (never flagged):
 - `LICENSE`
 - `README.md` / `README.adoc`
-- `CLAUDE.md`
+- `CLAUDE.md` and `AGENTS.md`
 - `.github/dependabot.yml`
 
 ### FUNDING.yml
