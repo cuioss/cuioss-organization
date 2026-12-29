@@ -1,3 +1,7 @@
+---
+description: "Full setup of a cuioss consumer repository: organization integration, repository settings, workflows, branch protection, agent instruction files"
+---
+
 # setup-consumer-repo
 
 Orchestrate the full setup of a cuioss consumer repository by running all four setup commands in sequence.
@@ -40,37 +44,37 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
    - Run `/apply-branch-protection {repo-name}`
    - This configures: branch protection ruleset with status checks and review requirements
    - Follow the interactive prompts to select checks and review count
-   - **IMPORTANT**: Use the always-green `conclusion` gate job as the single required check per build workflow — `build / conclusion` (Maven build **and** npm build), `verify / conclusion` (pyprojectx verify), `integration-tests / conclusion` (and `e2e-tests / conclusion`) for integration/E2E. This gate job handles code, docs-only, and gate-skipped push PRs correctly. Do NOT require individual job names like `build / build (21)` or `verify / verify` — they block docs-only and gate-skipped PRs because skipped jobs never report status.
+   - Use the always-green `conclusion` gate job as the single required check per build workflow — `build / conclusion` (Maven build **and** npm build), `verify / conclusion` (pyprojectx verify), `integration-tests / conclusion` (and `e2e-tests / conclusion`) for integration/E2E. This gate job handles code, docs-only, and gate-skipped push PRs correctly. Do not require individual job names like `build / build (21)` or `verify / verify` — they block docs-only and gate-skipped PRs because skipped jobs never report status.
 
-8. **Update CLAUDE.md Sections**
-   - Check if `{local-path}/CLAUDE.md` exists
-   - If CLAUDE.md does not exist, skip this step (CLAUDE.md is repo-specific and should not be created by this command)
-   - If it exists, update the following sections:
+8. **Update the Agent Instruction Files**
+   - Shape: `AGENTS.md` holds everything a coding agent of any vendor needs. `CLAUDE.md`, where present, is a `# CLAUDE.md` heading, an `@AGENTS.md` import line, and only what is specific to Claude Code. Nothing is stated in both.
+   - If the repository has neither `{local-path}/CLAUDE.md` nor `{local-path}/AGENTS.md`, skip this step (their content is repo-specific and this command does not write it from scratch)
+   - If `AGENTS.md` is missing, create it and move the vendor-neutral content of `CLAUDE.md` there
+   - If `CLAUDE.md` exists, make sure it contains the `@AGENTS.md` line, and remove from it the two sections below
 
-   **8a. Git Workflow section** — check if it contains a `## Git Workflow` section:
-     - If the section exists, replace it with the standard cuioss Git Workflow:
+   **8a. Git Workflow section** — in `AGENTS.md`, replace the `## Git Workflow` section with the standard one, or append it if there is none:
        ```
        ## Git Workflow
 
-       All cuioss repositories have branch protection on `main`. Direct pushes to `main` are never allowed. Always use this workflow:
+       `main` is protected. Never push to it directly.
 
-       1. Create a feature branch: `git checkout -b <branch-name>`
-       2. Commit changes: `git add <files> && git commit -m "<message>"`
-       3. Push the branch: `git push -u origin <branch-name>`
-       4. Create a PR: `gh pr create --repo cuioss/{repo-name} --head <branch-name> --base main --title "<title>" --body "<body>"`
-       5. Wait for CI + Gemini review (waits until checks complete): `gh pr checks --watch`
-       6. **Handle Gemini review comments** — fetch with `gh api repos/cuioss/{repo-name}/pulls/<pr-number>/comments` and for each:
-          - If clearly valid and fixable: fix it, commit, push, then reply explaining the fix and resolve the comment
-          - If disagree or out of scope: reply explaining why, then resolve the comment
-          - If uncertain (not 100% confident): **ask the user** before acting
-          - Every comment MUST get a reply (reason for fix or reason for not fixing) and MUST be resolved
-       7. Do **NOT** enable auto-merge unless explicitly instructed. Wait for user approval.
-       8. Return to main: `git checkout main && git pull`
+       1. Create a branch (`feature/`, `fix/` or `chore/` prefix): `git checkout -b <branch-name>`
+       2. Commit: `git add <files> && git commit -m "<message>"`
+       3. Push: `git push -u origin <branch-name>`
+       4. Open the PR: `gh pr create --repo cuioss/{repo-name} --head <branch-name> --base main --title "<title>" --body "<body>"`
+       5. Wait for CI and the automated review: `gh pr checks --watch`
+       6. Read the review comments, both inline (`gh api repos/cuioss/{repo-name}/pulls/<pr-number>/comments`) and summary
+          (`gh pr view <pr-number> --comments`). For each one:
+          - clearly valid and fixable: fix it, commit, push, reply explaining the fix, and resolve the comment
+          - disagree or out of scope: reply explaining why, then resolve the comment
+          - uncertain (not 100% confident): ask the user before acting
+
+          Every comment gets a reply (the fix, or the reason for not fixing) and is resolved.
+       7. Do not enable auto-merge unless the user explicitly asks. Wait for their approval.
+       8. After the merge: `git checkout main && git pull`
        ```
-     - If the section does NOT exist, append it before the last section or at the end of the file
 
-   **8b. IDE Detection section** — check if it contains a `## IDE Detection` section:
-     - If the section exists, replace it. If not, append it after the Git Workflow section:
+   **8b. IDE Detection section** — in `AGENTS.md`, replace the `## IDE Detection` section, or append it after the Git Workflow section:
        ```
        ## IDE Detection
 
@@ -86,7 +90,7 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
      - Commit: `git -C {local-path} commit -m "fix: incorporate cuioss organization settings and workflows"`
      - Push: `git -C {local-path} push -u origin feature/incorporate_cuioss_org`
 
-9. **Create Pull Request**
+10. **Create Pull Request**
    - Create PR using gh CLI (must specify `--head` and `--base` explicitly):
      ```
      gh pr create --repo cuioss/{repo-name} \
@@ -105,17 +109,17 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
      - apply-branch-protection: configured branch protection rulesets"
      ```
 
-10. **Enable Auto-Merge**
-   - Enable auto-merge: `gh pr merge --repo cuioss/{repo-name} --auto --squash --delete-branch`
-   - Wait for merge (check every ~60s): `while gh pr view --repo cuioss/{repo-name} --json state -q '.state' | grep -q OPEN; do sleep 60; done`
+11. **Enable Auto-Merge**
+   - Enable auto-merge: `gh pr merge feature/incorporate_cuioss_org --repo cuioss/{repo-name} --auto --squash` (no `--delete-branch`: a merge queue rejects it, and the repository deletes merged branches itself)
+   - Wait for merge (check every ~60s): `while gh pr view feature/incorporate_cuioss_org --repo cuioss/{repo-name} --json state -q '.state' | grep -q OPEN; do sleep 60; done`
    - If checks fail and auto-merge is cancelled: report failures and stop for manual intervention
 
-11. **Post-Merge Verification**
+12. **Post-Merge Verification**
     - Wait for main branch CI to trigger
     - Monitor: `gh run list --repo cuioss/{repo-name} --branch main --limit 3`
     - Report final status
 
-12. **Update Consumers List**
+13. **Update Consumers List**
     - In the cuioss-organization repo, update `.github/project.yml`:
       - Check if `{repo-name}` is already in the `consumers` list
       - If not present, add it to the `consumers` list
@@ -125,11 +129,11 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
       - Commit: `git add .github/project.yml && git commit -m "chore: add {repo-name} to consumers list"`
       - Push: `git push -u origin chore/add-{repo-name}-consumer`
       - Create PR: `gh pr create --repo cuioss/cuioss-organization --title "chore: add {repo-name} to consumers list" --body "Add {repo-name} to consumers list after workflow migration"`
-      - Enable auto-merge: `gh pr merge --repo cuioss/cuioss-organization --auto --squash --delete-branch`
-      - Wait for merge: `while gh pr view --repo cuioss/cuioss-organization --json state -q '.state' | grep -q OPEN; do sleep 60; done`
+      - Enable auto-merge: `gh pr merge chore/add-{repo-name}-consumer --repo cuioss/cuioss-organization --auto --squash --delete-branch`
+      - Wait for merge: `while gh pr view chore/add-{repo-name}-consumer --repo cuioss/cuioss-organization --json state -q '.state' | grep -q OPEN; do sleep 60; done`
       - Switch back: `git checkout main && git pull`
 
-13. **Scorecard Analysis**
+14. **Scorecard Analysis**
     - Wait for the Scorecard workflow to complete on main (triggered by the merge push)
     - If scorecards didn't trigger automatically, note that it runs on schedule or `push` to main
     - Fetch all open code-scanning alerts:
@@ -168,7 +172,7 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
     - If any alerts are classified as **Fixed**, create a follow-up fix branch, apply changes, create PR, wait for CI, and merge
     - Report the final table to the user
 
-14. **SonarCloud Analysis**
+15. **SonarCloud Analysis**
     - Determine the SonarCloud project key (typically `cuioss_{repo-name}` with hyphens preserved, e.g., `cuioss_cui-java-module-template`)
     - **A. Clean up stale SARIF analyses**:
       - Fetch all code-scanning analyses for the SonarCloud tool:
@@ -210,7 +214,7 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
     - If any hotspots are classified as **Fixed**, create a follow-up fix branch, apply changes, create PR, wait for CI, and merge
     - Report the final table to the user
 
-15. **CodeQL Cleanup**
+16. **CodeQL Cleanup**
     - Check for stale CodeQL analyses from previous default setup or manual configurations:
       ```
       gh api "repos/cuioss/{repo-name}/code-scanning/analyses?tool_name=CodeQL&per_page=100" \
@@ -228,7 +232,7 @@ Orchestrate the full setup of a cuioss consumer repository by running all four s
       - Report how many were cleaned up
     - If no CodeQL analyses exist, skip this step
 
-16. **Ghost Workflow Cleanup**
+17. **Ghost Workflow Cleanup**
     - Check for ghost workflow entries from renamed or deleted workflow files:
       ```
       gh api "repos/cuioss/{repo-name}/actions/workflows" \
@@ -269,7 +273,7 @@ github-automation:
   auto-merge-build-versions: true   # Auto-merge when CI passes (default: true)
 ```
 
-When auto-merge is enabled, the release workflow uses `gh pr merge --auto --squash --delete-branch` to enable GitHub's native auto-merge. GitHub merges automatically once all required status checks pass. If checks fail, the PR is left open for manual review.
+When auto-merge is enabled, the release workflow enables GitHub's native auto-merge on the PR. GitHub merges automatically once all required status checks pass. If checks fail, the PR is left open for manual review.
 
 ## Prerequisites
 

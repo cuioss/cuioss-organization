@@ -1,3 +1,7 @@
+---
+description: "Configure the cuioss branch protection ruleset of one repository"
+---
+
 # apply-branch-protection
 
 Apply cuioss organization branch protection rulesets to a single repository with interactive configuration.
@@ -19,10 +23,10 @@ Apply cuioss organization branch protection rulesets to a single repository with
    - Always include "None (no required checks)" option
    - Header: "Status checks"
    - Question: "Which status checks should be required to pass before merging?"
-   - **IMPORTANT - Check name format depends on workflow type**:
+   - **Check name format depends on workflow type**:
      - **Reusable workflow callers** (target state): Check names are prefixed with the calling job name, e.g. `build / build (21)`, `build / build (25)`, `build / sonar-build`
      - **Inline workflows** (legacy): Check names are unprefixed, e.g. `build (21)`, `build (25)`, `sonar-build`
-   - When migrating from inline to reusable workflows, the check names CHANGE. Use the prefixed names that the reusable workflow will produce, not the legacy names from `--list-checks`
+   - When migrating from inline to reusable workflows, the check names change. Use the prefixed names that the reusable workflow will produce, not the legacy names from `--list-checks`
    - The standard required check, per build workflow, is its always-green `conclusion` gate job (uniform across all build types):
      - Reusable **Maven build** → `build / conclusion`
      - Reusable **integration/E2E tests** → `integration-tests / conclusion` (and `e2e-tests / conclusion` if used)

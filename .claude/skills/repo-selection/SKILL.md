@@ -1,3 +1,8 @@
+---
+name: repo-selection
+description: "Select a cuioss repository and ensure a local clone exists and is up to date. Use when a command or task needs the local path of a cuioss repository."
+---
+
 # repo-selection
 
 Select a cuioss repository and ensure a local clone exists and is up-to-date.

@@ -1,3 +1,7 @@
+---
+description: "Preview and apply the cuioss repository settings to one repository"
+---
+
 # apply-repo-settings
 
 Apply cuioss organization repository settings to a single repository with preview.
